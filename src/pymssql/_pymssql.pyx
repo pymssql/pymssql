@@ -22,9 +22,10 @@
 
 import datetime
 import time
+from itertools import chain
 
 from pymssql import _mssql
-from pymssql._sql_name import bulk_copy_column_source
+from pymssql._bcp import _batches, _fetch_bcp_columns, _staging_columns, _staging_table
 from pymssql cimport _mssql
 from cpython cimport bool
 from libc.string cimport strlen
@@ -397,6 +398,11 @@ cdef class Connection:
         ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
         tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
 
+        If FreeTDS cannot omit a ``NOT NULL`` column with a default, each batch
+        is bulk copied into a temporary table and inserted into the target with
+        ``INSERT ... SELECT``. In this case SQL Server checks constraints and
+        fires triggers regardless of *check_constraints* and *fire_triggers*.
+
         :class:`datetime.date` values are sent as ``YYYY-MM-DD`` text. For dates
         before 1753-01-01 in date or time columns, use :meth:`Cursor.execute`
         instead. Character columns such as ``varchar`` accept earlier dates.
@@ -415,7 +421,7 @@ cdef class Connection:
             transaction.
 
         Args:
-            table_name (str): The name of the target table.
+            table_name (str or bytes): The name of the target table.
             elements (Iterable[tuple]): The rows to insert.
             column_ids (list[int]): The IDs of the target columns, one per value in
                 a row; the first column of a table has ID 1. When ``None``, the
@@ -434,49 +440,57 @@ cdef class Connection:
 
         .. versionadded:: 2.2.0
         """
-        cdef int batch_counter = 0
         cdef _mssql.MSSQLConnection conn = self._conn
-        cdef object unicode_column_ids = set()
-        cdef object temporal_column_ids = None
-        cdef object identity_column_ids = set()
-        cdef object column_id
-        cdef bint keep_identity = False
         cdef object lookup_name = table_name
-        cdef str columns_view
 
         if isinstance(lookup_name, bytes):
             lookup_name = lookup_name.decode(conn._input_charset or conn.charset or 'utf-8')
-        columns_view, lookup_name = bulk_copy_column_source(lookup_name)
+        columns = _fetch_bcp_columns(conn, lookup_name)
+        sent_ids = column_ids
+        if sent_ids is None:
+            # Infer the supplied positions without losing a generator's first row.
+            rows = iter(elements)
+            try:
+                first = next(rows)
+            except StopIteration:
+                return
+            sent_ids = range(1, len(first) + 1)
+            elements = chain((first,), rows)
 
-        # BCP uses one-based positions; sys.columns.column_id can have gaps after DROP COLUMN.
-        conn.execute_query(
-            "SELECT ROW_NUMBER() OVER (ORDER BY column_id) AS column_id, "
-            "TYPE_NAME(system_type_id) AS system_type_name, is_identity "
-            f"FROM {columns_view} "
-            "WHERE object_id = OBJECT_ID(%s)",
-            lookup_name
-        )
-        for column in conn:
-            # Keep the guard if no column metadata is available.
-            if temporal_column_ids is None:
-                temporal_column_ids = set()
-            if column['system_type_name'] in (None, 'date', 'datetime', 'datetime2',
-                                               'datetimeoffset', 'smalldatetime', 'time'):
-                temporal_column_ids.add(column['column_id'])
-            if column['system_type_name'] in ('nchar', 'ntext', 'nvarchar', 'xml'):
-                unicode_column_ids.add(column['column_id'])
-            if column['is_identity']:
-                identity_column_ids.add(column['column_id'])
+        ordered = _staging_columns(columns, sent_ids)
+        if not ordered:
+            self._send_bulk_rows(table_name, elements, column_ids, columns, staging=False,
+                                 batch_size=batch_size, tablock=tablock,
+                                 check_constraints=check_constraints, fire_triggers=fire_triggers)
+            return
+
+        # The stage has only the supplied columns, in input order, and no identity.
+        stage_columns = dict(enumerate(ordered, 1))
+        stage_ids = list(stage_columns)
+        with _staging_table(conn, lookup_name, ordered, tablock) as (stage, insert):
+            for batch in _batches(elements, batch_size):
+                self._send_bulk_rows(stage, batch, stage_ids, stage_columns, staging=True)
+                conn.execute_non_query(insert)
+                conn.execute_non_query(f"TRUNCATE TABLE {stage}")
+
+    cdef _send_bulk_rows(self, table_name, elements, column_ids, columns, bint staging,
+                         batch_size=0, tablock=False, check_constraints=False, fire_triggers=False):
+        cdef int batch_counter = 0
+        cdef _mssql.MSSQLConnection conn = self._conn
+        cdef object unicode_column_ids = set()
+        # Keep the guard if no column metadata is available.
+        cdef object temporal_column_ids = set() if columns else None
+        cdef bint keep_identity = False
+        for column_id, column in columns.items():
+            if column.system_type_name in (None, 'date', 'datetime', 'datetime2',
+                                           'datetimeoffset', 'smalldatetime', 'time'):
+                temporal_column_ids.add(column_id)
+            if column.system_type_name in ('nchar', 'ntext', 'nvarchar', 'xml'):
+                unicode_column_ids.add(column_id)
+            if not staging and column.is_identity and (column_ids is None or column_id in column_ids):
+                keep_identity = True
 
         conn.bcp_init(table_name)
-
-        if column_ids is None:
-            keep_identity = bool(identity_column_ids)
-        else:
-            for column_id in column_ids:
-                if column_id in identity_column_ids:
-                    keep_identity = True
-                    break
 
         if keep_identity:
             conn.bcp_keep_identity()
@@ -488,13 +502,24 @@ cdef class Connection:
         if fire_triggers:
             conn.bcp_hint(<BYTE*> FIRE_TRIGGERS, FIRE_TRIGGERS_LEN)
 
-        for element in elements:
-            if batch_counter == batch_size:
-                conn.bcp_batch()
-                batch_counter = 0
-
-            conn.bcp_sendrow(element, column_ids, unicode_column_ids, temporal_column_ids)
-            batch_counter += 1
+        try:
+            for element in elements:
+                if batch_size and batch_counter == batch_size:
+                    conn.bcp_batch()
+                    batch_counter = 0
+                if staging and len(element) != len(column_ids):
+                    raise ValueError("All rows must match the supplied bulk copy columns")
+                conn.bcp_sendrow(element, column_ids, unicode_column_ids, temporal_column_ids)
+                batch_counter += 1
+        except BaseException:
+            # Finish an open stream before issuing cleanup SQL. These rows are
+            # safe to flush only because the incomplete stage is never inserted.
+            if staging and batch_counter:
+                try:
+                    conn.bcp_done()
+                except _mssql.MSSQLException:
+                    pass
+            raise
         conn.bcp_done()
 
 

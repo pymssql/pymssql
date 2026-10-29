@@ -404,6 +404,109 @@ class Test_912(unittest.TestCase):
 
 
 @pytest.mark.mssql_server_required
+class TestNotNullDefaults:
+    """Issue #912: let SQL Server populate omitted NOT NULL defaults."""
+
+    @pytest.fixture
+    def conn(self):
+        with pymssqlconn() as conn:
+            yield conn
+
+    def test_omitted_defaults(self, conn):
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE #defaults (
+                id INT IDENTITY PRIMARY KEY, payload INT NOT NULL,
+                flag INT NOT NULL DEFAULT 7,
+                updated_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+                rv ROWVERSION
+            )""")
+        conn.bulk_copy('#defaults', ((i,) for i in range(5)), column_ids=[2], batch_size=2)
+        cursor.execute("SELECT id, payload, flag, updated_at, rv FROM #defaults ORDER BY payload")
+        rows = cursor.fetchall()
+        assert sorted(row[0] for row in rows) == [1, 2, 3, 4, 5]
+        assert [(row[1], row[2]) for row in rows] == [(i, 7) for i in range(5)]
+        assert all(row[3] is not None and row[4] is not None for row in rows)
+
+    def test_supplied_identity_and_default(self, conn):
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE #ids (
+                id INT IDENTITY, a INT NOT NULL DEFAULT 7,
+                b DATETIME NOT NULL DEFAULT GETDATE()
+            )""")
+        conn.bulk_copy('#ids', [(9, 100), (10, 101)], column_ids=[2, 1], batch_size=1, tablock=True)
+        cursor.execute("SELECT id, a FROM #ids WHERE b IS NOT NULL ORDER BY id")
+        assert cursor.fetchall() == [(100, 9), (101, 10)]
+        # Only one table per session can have IDENTITY_INSERT enabled.
+        cursor.execute("CREATE TABLE #other (id INT IDENTITY); SET IDENTITY_INSERT #other ON")
+
+    @pytest.mark.parametrize("ids", [None, [1]])
+    def test_quoted_byte_name_and_generator(self, conn, ids):
+        cursor = conn.cursor()
+        cursor.execute("USE master")
+        cursor.execute("CREATE TABLE [#o'brien] (a NVARCHAR(30), b INT NOT NULL DEFAULT 7)")
+        rows = ((value,) for value in ("Привет", "Renée"))
+        conn.bulk_copy(b"[dbo].[#o'brien]", rows, column_ids=ids)
+        cursor.execute("SELECT a, b FROM [#o'brien]")
+        assert sorted(cursor.fetchall()) == [("Renée", 7), ("Привет", 7)]
+        conn.bulk_copy("[#o'brien]", [("direct", 3)])
+        assert conn._conn.execute_scalar("SELECT b FROM [#o'brien] WHERE a = 'direct'") == 3
+
+    def test_positions_and_dates_after_drop(self, conn):
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE #positions (unused INT, d DATE, s VARCHAR(10), flag INT NOT NULL DEFAULT 7);
+            ALTER TABLE #positions DROP COLUMN unused""")
+        early = datetime.date(1, 1, 1)
+        today = datetime.date(2024, 6, 15)
+        conn.bulk_copy('#positions', [(early, today)], column_ids=[2, 1])
+        cursor.execute("SELECT d, s, flag FROM #positions")
+        assert cursor.fetchone() == (today, early.isoformat(), 7)
+        with pytest.raises(ValueError, match="1753-01-01"):
+            conn.bulk_copy('#positions', [(early,)], column_ids=[1])
+
+    def test_conversion_failure_discards_partial_stage(self, conn):
+        cursor = conn.cursor()
+        cursor.execute("CREATE TABLE #partial (id INT IDENTITY, d DATE, flag INT NOT NULL DEFAULT 7)")
+        with pytest.raises(ValueError, match="1753-01-01"):
+            conn.bulk_copy('#partial', [(1, datetime.date(2000, 1, 1)), (2, datetime.date.min)])
+        assert conn._conn.execute_scalar("SELECT COUNT(*) FROM #partial") == 0
+        cursor.execute("CREATE TABLE #other (id INT IDENTITY); SET IDENTITY_INSERT #other ON")
+
+    def test_staging_preserves_varchar_code_page(self, conn):
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE #cyrillic (
+                a VARCHAR(25) COLLATE Cyrillic_General_CI_AS, b INT NOT NULL DEFAULT 7
+            )""")
+        conn.bulk_copy('#cyrillic', [("Привет".encode("cp1251"),)])
+        assert conn._conn.execute_scalar("SELECT CONVERT(NVARCHAR(25), a) FROM #cyrillic") == "Привет"
+
+    @pytest.mark.parametrize("autocommit", [True, False])
+    def test_failure_after_full_batch(self, conn, autocommit):
+        table = f"##defaults_{uuid.uuid4().hex}"
+        conn.autocommit(True)
+        conn._conn.execute_non_query(
+            f"CREATE TABLE {table} (a INT PRIMARY KEY, b INT NOT NULL DEFAULT 7)")
+        with pymssqlconn(autocommit=autocommit) as writer:
+            with pytest.raises(_mssql.MSSQLDatabaseException):
+                writer.bulk_copy(table, [(1,), (2,), (1,)], batch_size=2)
+            assert writer._conn.execute_scalar("SELECT 1") == 1
+        assert conn._conn.execute_scalar(f"SELECT COUNT(*) FROM {table}") == (2 if autocommit else 0)
+
+    def test_native_default_stays_on_bcp_path(self, conn):
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE #native (
+                a INT CHECK (a > 0), b DATETIME2 NOT NULL DEFAULT SYSDATETIME()
+            )""")
+        # Direct BCP skips check constraints unless requested; INSERT always checks.
+        conn.bulk_copy('#native', [(-1,)])
+        assert conn._conn.execute_scalar("SELECT a FROM #native WHERE b IS NOT NULL") == -1
+
+
+@pytest.mark.mssql_server_required
 class TestDate:
     """Bulk copy of datetime.date into temporal and character columns."""
 

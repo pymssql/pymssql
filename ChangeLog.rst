@@ -8,6 +8,10 @@ Version 2.4.9 - unreleased
 General
 -------
 
+- ``bulk_copy()`` now applies server defaults to omitted ``NOT NULL`` columns
+  that FreeTDS cannot skip (#912). In this case each batch uses a temporary
+  table and a regular insert, so checks and triggers run on the target.
+
 - ``bulk_copy()`` now looks up Unicode and identity columns in ``tempdb``
   for schema-qualified and quoted temporary tables such as ``dbo.#t``
   and ``"#t"`` (follow-up to #1021). For three-part names such as
