@@ -149,6 +149,9 @@ General
 - ``Cursor.callproc()`` sets ``Cursor.rowcount`` and ``Cursor.rownumber`` like
   ``Cursor.execute()`` does. They used to keep the values of the previous query.
 
+- bulk_copy(): store empty strings and empty binary values as empty instead of
+  NULL
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
