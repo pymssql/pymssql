@@ -391,13 +391,18 @@ class TestDate(unittest.TestCase):
 
     def test_date_into_every_column(self):
         value = datetime.date(2024, 6, 15)
-        self.conn.bulk_copy(self.tablename, [(value, value, value, value, value)])
-        row = self.fetch()
-        assert row['d'] == value
-        assert row['dt'] == datetime.datetime(2024, 6, 15)
-        assert row['dt2'] == datetime.datetime(2024, 6, 15)
-        assert row['sdt'] == datetime.datetime(2024, 6, 15)
-        assert row['s'] == '2024-06-15'
+        expected = {
+            'd': value,
+            'dt': datetime.datetime(2024, 6, 15),
+            'dt2': datetime.datetime(2024, 6, 15),
+            'sdt': datetime.datetime(2024, 6, 15),
+            's': '2024-06-15',
+        }
+        for column_id, (name, stored) in enumerate(expected.items(), start=1):
+            with self.subTest(column=name):
+                self.conn._conn.execute_non_query(f"TRUNCATE TABLE {self.tablename}")
+                self.conn.bulk_copy(self.tablename, [(value,)], column_ids=[column_id])
+                assert self.fetch()[name] == stored
 
     def test_date_range(self):
         for value in (
@@ -410,6 +415,15 @@ class TestDate(unittest.TestCase):
                 self.conn._conn.execute_non_query(f"TRUNCATE TABLE {self.tablename}")
                 self.conn.bulk_copy(self.tablename, [(value,)], column_ids=[1])
                 assert self.fetch()['d'] == value
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="FreeTDS converts the formatted date text on the client and "
+               "mangles years before 1753")
+    def test_date_before_1753(self):
+        value = datetime.date(1, 1, 1)
+        self.conn.bulk_copy(self.tablename, [(value,)], column_ids=[1])
+        assert self.fetch()['d'] == value
 
     def test_datetime_keeps_its_time(self):
         value = datetime.datetime(2024, 6, 15, 3, 4, 5)
