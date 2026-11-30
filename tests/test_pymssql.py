@@ -100,6 +100,57 @@ class TestCursor(CursorBase):
     def newconn(cls):
         cls.conn = pymssqlconn()
 
+    @pytest.mark.parametrize("statement, numbers", [
+        ("SELECT CAST(256 AS tinyint)", (220,)),
+        ("SELECT CAST('NaN' AS int)", (245,)),
+        ("SELECT DATEADD(day, 1, CAST('99991231' AS datetime))", (517,)),
+        ("SELECT CAST('NaN' AS decimal(5, 2))", (8114,)),
+        ("SELECT 2147483647 + 1", (8115,)),
+        ("SELECT 1 / 0", (8134,)),
+        ("INSERT INTO test VALUES (6, REPLICATE('x', 51))", (8152, 2628)),
+    ])
+    def test_execute_data_error(self, statement, numbers):
+        with pytest.raises(pym.DataError) as exc:
+            self.execute(statement)
+        assert exc.value.args[0] in numbers
+        assert isinstance(exc.value.args[1], bytes)
+
+    @pytest.mark.parametrize("batch_size", [1, 2])
+    def test_executemany_data_error(self, batch_size):
+        with pytest.raises(pym.DataError) as exc:
+            self.executemany(
+                "INSERT INTO test (id) VALUES (%s)", [('NaN',), (6,)],
+                batch_size=batch_size,
+            )
+        assert exc.value.args[0] == 245
+
+    @pytest.mark.parametrize(
+        "method", ["fetchone", "fetchmany", "fetchall", "__next__"]
+    )
+    def test_fetch_data_error(self, method):
+        with pytest.raises(pym.DataError) as exc:
+            cursor = self.execute(
+                "SELECT CAST(v AS int) FROM (VALUES ('1'), ('NaN')) AS vals(v)"
+            )
+            fetch = getattr(cursor, method)
+            while fetch():
+                pass
+        assert exc.value.args[0] == 245
+
+    def test_nextset_data_error(self):
+        cursor = self.execute("SELECT 1; SELECT CAST('NaN' AS int)")
+        with pytest.raises(pym.DataError) as exc:
+            cursor.nextset()
+        assert exc.value.args[0] == 245
+
+    def test_callproc_data_error(self):
+        cursor = self.execute(
+            "CREATE PROCEDURE #invalid_int AS SELECT CAST('NaN' AS int)"
+        )
+        with pytest.raises(pym.DataError) as exc:
+            cursor.callproc("#invalid_int")
+        assert exc.value.args[0] == 245
+
 
 @pytest.mark.mssql_server_required
 class TestBasicConnection(unittest.TestCase):
