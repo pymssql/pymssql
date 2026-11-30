@@ -391,11 +391,12 @@ class TestDate(unittest.TestCase):
 
     def test_date_into_every_column(self):
         value = datetime.date(2024, 6, 15)
+        midnight = datetime.datetime(2024, 6, 15)
         expected = {
             'd': value,
-            'dt': datetime.datetime(2024, 6, 15),
-            'dt2': datetime.datetime(2024, 6, 15),
-            'sdt': datetime.datetime(2024, 6, 15),
+            'dt': midnight,
+            'dt2': midnight,
+            'sdt': midnight,
             's': '2024-06-15',
         }
         for column_id, (name, stored) in enumerate(expected.items(), start=1):
