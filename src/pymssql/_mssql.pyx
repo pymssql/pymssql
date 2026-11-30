@@ -1016,7 +1016,7 @@ cdef class MSSQLConnection:
 
         if dbtype[0] == SQLDATE:
             if not isinstance(value, datetime.date):
-                raise TypeError('value can only be a datetime.date, got {type(value)}')
+                raise TypeError(f'value can only be a datetime.date, got {type(value)}')
             value = value.strftime(f'{value.year:04}-%m-%d').encode(self.charset)
             dbtype[0] = SQLCHAR
             
