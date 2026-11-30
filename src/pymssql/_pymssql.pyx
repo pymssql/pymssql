@@ -70,6 +70,21 @@ cdef object integrity_errors = (
     2627,   # violate UNIQUE KEY constraint
 )
 
+cdef object data_errors = (
+    220,    # arithmetic overflow converting to an integer type
+    245,    # conversion failed for a value
+    517,    # date arithmetic overflow
+    2628,   # string or binary truncation (verbose message)
+    8114,   # error converting a data type
+    8115,   # arithmetic overflow
+    8134,   # division by zero
+    8152,   # string or binary truncation
+)
+
+cdef void maybe_raise_data_error(e) except *:
+    if e.number in data_errors:
+        raise DataError, e.args[0]
+
 class DBAPIType:
 
     def __init__(self, value):
@@ -472,6 +487,7 @@ cdef class Cursor:
             self._returnvalue = proc.execute()
             self.description = self._source._conn.get_header()
         except _mssql.MSSQLDatabaseException, e:
+            maybe_raise_data_error(e)
             raise DatabaseError, e.args[0]
         return tuple([proc.parameters[p] for p in proc.parameters])
 
@@ -505,6 +521,7 @@ cdef class Cursor:
                 raise ProgrammingError, e.args[0]
             if e.number in integrity_errors:
                 raise IntegrityError, e.args[0]
+            maybe_raise_data_error(e)
             raise OperationalError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
@@ -522,8 +539,12 @@ cdef class Cursor:
                 rownumber += self._rownumber
             self._rownumber = rownumber
         else:
-            self._source._conn.executemany(operation, seq_of_parameters, batch_size)
-            self.description = self._source._conn.get_header()
+            try:
+                self._source._conn.executemany(operation, seq_of_parameters, batch_size)
+                self.description = self._source._conn.get_header()
+            except _mssql.MSSQLDatabaseException, e:
+                maybe_raise_data_error(e)
+                raise
 
     def nextset(self):
         try:
@@ -534,6 +555,7 @@ cdef class Cursor:
             return 1
 
         except _mssql.MSSQLDatabaseException, e:
+            maybe_raise_data_error(e)
             raise OperationalError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
@@ -559,6 +581,7 @@ cdef class Cursor:
             self._rownumber = self._source._conn.rows_affected
             return None
         except _mssql.MSSQLDatabaseException, e:
+            maybe_raise_data_error(e)
             raise OperationalError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
@@ -582,6 +605,7 @@ cdef class Cursor:
                     break
             return rows
         except _mssql.MSSQLDatabaseException, e:
+            maybe_raise_data_error(e)
             raise OperationalError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
@@ -600,6 +624,7 @@ cdef class Cursor:
             self._rownumber = self._source._conn.rows_affected
             return rows
         except _mssql.MSSQLDatabaseException, e:
+            maybe_raise_data_error(e)
             raise OperationalError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
@@ -611,6 +636,7 @@ cdef class Cursor:
             return row
 
         except _mssql.MSSQLDatabaseException, e:
+            maybe_raise_data_error(e)
             raise OperationalError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
