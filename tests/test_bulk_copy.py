@@ -390,8 +390,8 @@ class TestDate(unittest.TestCase):
         return res[0]
 
     def test_date_into_every_column(self):
-        value = datetime.date(2024, 6, 15)
         midnight = datetime.datetime(2024, 6, 15)
+        value = midnight.date()
         expected = {
             'd': value,
             'dt': midnight,
