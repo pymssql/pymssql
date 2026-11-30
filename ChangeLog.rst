@@ -10,6 +10,12 @@ General
 
 - bulk_copy(): look up nvarchar and identity columns for bracketed,
   ``tempdb..``-qualified and bytes temp table names (follow-up to #1021)
+- bulk_copy() and callproc(): bind ``datetime.date`` as DATE instead of
+  rejecting it with ``TypeError``. A ``pymssql.output(datetime.date)``
+  parameter now returns a ``datetime.date`` instead of a
+  ``datetime.datetime``. Through bulk_copy(), dates before 1753-01-01 are
+  stored incorrectly because FreeTDS converts the formatted text on the
+  client; insert them with execute() instead.
 
 
 Version 2.4.6 - 2026-10-26 - Mikhail Terekhov
