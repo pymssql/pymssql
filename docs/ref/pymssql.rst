@@ -378,7 +378,8 @@ Cursor object methods
    as_dict was passed to ``pymssql.connect()``, or ``None`` if no more data is
    available. Raises ``OperationalError`` (:pep:`249#operationalerror`) if
    previous call to ``execute*()`` did not produce any result set or no call was
-   issued yet.
+   issued yet. Raises :exc:`DataError` if SQL Server reports a data error
+   such as a failed conversion while reading rows.
 
 .. method:: Cursor.fetchmany(size=None)
 
@@ -388,7 +389,9 @@ Cursor object methods
    can adjust the batch size using the *size* parameter, which is preserved
    across many calls to this method. Raises ``OperationalError``
    (:pep:`249#operationalerror`) if previous call to ``execute*()`` did not
-   produce any result set or no call was issued yet.
+   produce any result set or no call was issued yet. Raises :exc:`DataError`
+   if SQL Server reports a data error such as a failed conversion while
+   reading rows.
 
 .. method:: Cursor.fetchall()
 
@@ -396,7 +399,9 @@ Cursor object methods
    list of dictionaries if as_dict was passed to ``pymssql.connect()``, or an
    empty list if no more data is available. Raises ``OperationalError``
    (:pep:`249#operationalerror`) if previous call to ``execute*()`` did not
-   produce any result set or no call was issued yet.
+   produce any result set or no call was issued yet. Raises :exc:`DataError`
+   if SQL Server reports a data error such as a failed conversion while
+   reading rows.
 
 .. method:: Cursor.nextset()
 
