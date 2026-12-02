@@ -72,13 +72,18 @@ cdef object integrity_errors = (
 
 cdef object data_errors = (
     220,    # arithmetic overflow converting to an integer type
+    232,    # arithmetic overflow for a type
+    241,    # invalid date/time string
+    242,    # date/time conversion out of range
     245,    # conversion failed for a value
+    295,    # invalid smalldatetime string
     517,    # date arithmetic overflow
     2628,   # string or binary truncation (verbose message)
     8114,   # error converting a data type
     8115,   # arithmetic overflow
     8134,   # division by zero
     8152,   # string or binary truncation
+    8169,   # invalid uniqueidentifier string
 )
 
 cdef void maybe_raise_data_error(e) except *:
