@@ -8,9 +8,11 @@ Unreleased
 General
 -------
 
-- Cursor methods now raise ``DataError`` for SQL Server errors 220, 245, 517,
-  2628, 8114, 8115, 8134, and 8152, including conversion failures and data
-  truncation. The SQL Server error number and message are preserved (fixes #655).
+- Cursor methods now raise ``DataError`` for SQL Server errors 220, 232, 241,
+  242, 245, 295, 517, 2628, 8114, 8115, 8134, 8152, and 8169 (fixes #655).
+  Code that catches only ``OperationalError`` must also catch ``DataError`` to
+  handle these errors. Both derive from ``DatabaseError``. The server error
+  number and message are preserved.
 
 - bulk_copy(): look up nvarchar and identity columns for bracketed,
   ``tempdb..``-qualified and bytes temp table names (follow-up to #1021)
