@@ -86,3 +86,16 @@ class ErrHandleTests(unittest.TestCase):
             connection, severity, dberr, oserr, dberrstr, oserrstr)
         self.assertEqual(values[0], 2)
         self.assertEqual(values[1], expect)
+
+    def test05ErrorStateIsReset(self):
+        # An error that is not tied to a connection, like a failed login,
+        # must not give its number, severity or state to the next one.
+        connection = None
+
+        values = _mssql.test_err_handler(
+            connection, 14, 18456, 0, "toblerone5", None)
+        self.assertEqual(values[2:], (18456, 14, 0))
+
+        values = _mssql.test_err_handler(
+            connection, 9, 20009, 111, "toblerone6", "piranha")
+        self.assertEqual(values[2:], (20009, 9, 111))

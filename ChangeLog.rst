@@ -2,6 +2,17 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+General
+-------
+
+- Reset the module-level error number, severity and state between connection
+  attempts, so a failed login no longer gives its number to later connection
+  errors.
+
+
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 =============================================
 
