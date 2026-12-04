@@ -164,7 +164,7 @@ jobs:
 
       - name: Install OpenSSL (AMD64)
         if: matrix.arch == 'AMD64'
-        run: choco install openssl --version=4.0.3
+        run: choco install openssl --version=4.1.1
 
       - name: Install OpenSSL (ARM64)
         # chocolatey's openssl only ships x64; slproweb publishes native
@@ -174,9 +174,9 @@ jobs:
         if: matrix.arch == 'ARM64'
         shell: pwsh
         run: |
-          $url = "https://slproweb.com/download/Win64ARMOpenSSL-4_0_3.exe"
-          $expectedSha256 = "AFC177200938F34948B50E9F771205672DBE7086EA483122274B9CCD7085C9B9"
-          $exePath = "$env:RUNNER_TEMP\Win64ARMOpenSSL-4_0_3.exe"
+          $url = "https://slproweb.com/download/Win64ARMOpenSSL-4_0_4.exe"
+          $expectedSha256 = "DBD766AA6FFF1CBFD0AA7827044224D95728ADFC5AA5A9C4CEDCDC669F1399A5"
+          $exePath = "$env:RUNNER_TEMP\Win64ARMOpenSSL-4_0_4.exe"
           Invoke-WebRequest -Uri $url -OutFile $exePath
           $actualSha256 = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash
           if ($actualSha256 -ne $expectedSha256) {
