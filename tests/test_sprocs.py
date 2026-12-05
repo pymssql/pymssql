@@ -363,6 +363,66 @@ class TestDateTimeConversion:
                             assert input == proc.parameters['@out']
 
 
+@contextmanager
+def inout_proc(mssqlcon, identifier):
+
+    name = "pymssqlTestInOut"
+    mssqlcon.execute_non_query(f"""
+        CREATE PROCEDURE [dbo].[{name}]
+            @io {identifier} output
+        AS
+        BEGIN
+            SET @io = @io;
+            RETURN 0;
+        END
+    """)
+    try:
+        yield name
+    finally:
+        mssqlcon.execute_non_query(f'DROP PROCEDURE [dbo].[{name}]')
+
+
+@pytest.mark.mssql_server_required
+class TestInputOutputParam:
+    """
+    The value bound to an output parameter is sent to the server (#597).
+    """
+
+    @pytest.mark.parametrize('dbtype, identifier, value', (
+        (_mssql.SQLINT1, 'tinyint', 101),
+        (_mssql.SQLINT2, 'smallint', 10056),
+        (_mssql.SQLINT4, 'int', 10056),
+        (_mssql.SQLINT8, 'bigint', 123456789012),
+        (_mssql.SQLBITN, 'bit', True),
+        (_mssql.SQLBITN, 'bit', False),
+        (_mssql.SQLREAL, 'real', 2.5),
+        (_mssql.SQLFLT8, 'float', 3.25),
+        ))
+    def test_bind(self, mssql_conn, dbtype, identifier, value):
+        with inout_proc(mssql_conn, identifier) as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(value, dbtype, '@io', output=True)
+            res = proc.execute()
+            assert res == 0
+            assert proc.parameters['@io'] == value
+
+    def test_bind_null(self, mssql_conn):
+        with inout_proc(mssql_conn, 'int') as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(5, _mssql.SQLINT4, '@io', output=True, null=True)
+            res = proc.execute()
+            assert res == 0
+            assert proc.parameters['@io'] is None
+
+    def test_callproc(self, mssql_conn):
+        with inout_proc(mssql_conn, 'int') as proc_name:
+            cursor = pymssqlconn().cursor()
+            retval = cursor.callproc(proc_name, (pymssql.output(int, 10056),))
+            assert retval == (10056,)
+            retval = cursor.callproc(proc_name, (pymssql.output(int),))
+            assert retval == (None,)
+
+
 @pytest.mark.mssql_server_required
 class TestCallProcFancy(unittest.TestCase):
     """
