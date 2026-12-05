@@ -2,16 +2,18 @@ Recent Changes
 ==============
 
 
-Unreleased
-==========
+Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
+=============================================
 
 General
 -------
 
 - bulk_copy(): look up nvarchar and identity columns for bracketed,
-  ``tempdb..``-qualified and bytes temp table names (follow-up to #1021)
+  ``tempdb..``-qualified and bytes temp table names (follow-up to #1021).
+  thanks to amgcc.
 - Update FreeTDS to 1.5.22 for wheels, which matches wildcard certificate
-  names when validating the server certificate.
+  names when validating the server certificate. Thanks to ralsina.
+- Update OpenSSL to 4.0.4 for WinARM and 4.1.1 for AMD64.
 
 
 Version 2.4.6 - 2026-10-26 - Mikhail Terekhov
