@@ -1869,7 +1869,7 @@ cdef class MSSQLStoredProcedure:
                 length = strlen(<char *>data)
         else:
             # Fixed length data type
-            if null or (output and dbtype not in (SQLDECIMAL, SQLNUMERIC)):
+            if null or (output and data == NULL and dbtype not in (SQLDECIMAL, SQLNUMERIC)):
                 length = 0
             max_length = -1
 
@@ -1877,7 +1877,7 @@ cdef class MSSQLStoredProcedure:
         if dbtype == SQLBITN:
             if output:
                 max_length = 1
-                length = 0
+                length = 0 if null else 1
             else:
                 length = 1
 
