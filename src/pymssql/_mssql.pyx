@@ -1871,6 +1871,10 @@ cdef class MSSQLStoredProcedure:
             # Fixed length data type
             if null or (output and data == NULL and dbtype not in (SQLDECIMAL, SQLNUMERIC)):
                 length = 0
+            elif output and dbtype == SQLUUID:
+                # FreeTDS >= 0.95 rejects a uniqueidentifier value in
+                # dbrpcparam(), keep sending NULL
+                length = 0
             max_length = -1
 
         # Add some monkey fixing for nullable bit types

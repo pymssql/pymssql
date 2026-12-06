@@ -437,6 +437,8 @@ Functions
                   is an output parameter i.e. it returns a value after procedure
                   execution (in SQL DDL they are declared by using the
                   ``"output"`` suffix, e.g. ``"@aname varchar(10) output"``).
+                  *value* is sent to the server as the input value of the
+                  parameter, pass ``None`` to send NULL.
 
    :param null: Boolean. Signals than NULL must be the value to be bound to the
                 argument of this input parameter.

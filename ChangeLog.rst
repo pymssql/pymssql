@@ -2,6 +2,18 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+Bug fixes
+---------
+
+- ``MSSQLStoredProcedure.bind()`` and ``Cursor.callproc()`` send the value
+  bound to an ``int``, ``bigint``, ``smallint``, ``tinyint``, ``bit``, ``real``
+  or ``float`` output parameter instead of NULL, as they already did for
+  ``varchar`` and ``decimal`` (fixes #597). Bind ``None`` to send NULL.
+
+
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 =============================================
 
