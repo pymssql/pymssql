@@ -8,6 +8,7 @@ Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 General
 -------
 
+- bulk_copy(): apply server defaults for omitted NOT NULL columns (fixes #912)
 - bulk_copy(): look up nvarchar and identity columns for bracketed,
   ``tempdb..``-qualified and bytes temp table names (follow-up to #1021).
   thanks to amgcc.
