@@ -8,6 +8,7 @@ import decimal
 import datetime
 import os
 import unittest
+import uuid
 
 import pymssql
 from pymssql import _mssql
@@ -414,13 +415,41 @@ class TestInputOutputParam:
             assert res == 0
             assert proc.parameters['@io'] is None
 
-    def test_callproc(self, mssql_conn):
+    def test_bind_none(self, mssql_conn):
         with inout_proc(mssql_conn, 'int') as proc_name:
-            cursor = pymssqlconn().cursor()
-            retval = cursor.callproc(proc_name, (pymssql.output(int, 10056),))
-            assert retval == (10056,)
-            retval = cursor.callproc(proc_name, (pymssql.output(int),))
-            assert retval == (None,)
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(None, _mssql.SQLINT4, '@io', output=True)
+            res = proc.execute()
+            assert res == 0
+            assert proc.parameters['@io'] is None
+
+    def test_bind_uuid(self, mssql_conn):
+        # FreeTDS >= 0.95 can't send a uniqueidentifier value to a stored
+        # procedure (see testUuid), binding one to an output parameter
+        # still sends NULL instead of failing.
+        with inout_proc(mssql_conn, 'uniqueidentifier') as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(uuid.uuid4(), _mssql.SQLUUID, '@io', output=True)
+            res = proc.execute()
+            assert res == 0
+            assert proc.parameters['@io'] is None
+
+    @pytest.mark.parametrize('param, expected', (
+        (pymssql.output(int, 10056), 10056),
+        (pymssql.output(int, 123456789012), 123456789012),
+        (pymssql.output(bool, True), True),
+        (pymssql.output(float, 3.25), 3.25),
+        (pymssql.output(int), None),
+        ))
+    def test_callproc(self, mssql_conn, param, expected):
+        identifier = {int: 'bigint', bool: 'bit', float: 'float'}[param.type]
+        with inout_proc(mssql_conn, identifier) as proc_name:
+            conn = pymssqlconn()
+            try:
+                retval = conn.cursor().callproc(proc_name, (param,))
+            finally:
+                conn.close()
+            assert retval == (expected,)
 
 
 @pytest.mark.mssql_server_required
