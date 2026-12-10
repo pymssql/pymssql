@@ -27,7 +27,8 @@ Bug fixes
 - ``tinyint``, ``smallint`` and ``bit`` parameters are passed to FreeTDS in
   their exact size, so their values are right on big-endian platforms, and
   out-of-range ``tinyint`` and ``smallint`` values raise
-  ``MSSQLDriverException`` instead of being silently truncated.
+  ``MSSQLDriverException`` instead of being silently truncated. Any non-zero
+  integer bound to a ``bit`` is sent as 1 (``256`` used to be sent as 0).
 
 
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov

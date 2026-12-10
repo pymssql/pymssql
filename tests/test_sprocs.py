@@ -468,6 +468,31 @@ class TestInputOutputParam:
             proc.execute()
             assert proc.parameters['@io'] == value
 
+    @pytest.mark.parametrize('value, expected', (
+        (0, False),
+        (1, True),
+        (2, True),
+        (256, True),
+        ))
+    def test_bind_bit_int(self, mssql_conn, value, expected):
+        # Any non-zero integer is true, not only one with a non-zero low byte.
+        with inout_proc(mssql_conn, 'bit') as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(value, _mssql.SQLBIT, '@io', output=True)
+            proc.execute()
+            assert proc.parameters['@io'] is expected
+
+    @pytest.mark.parametrize('output', (False, True))
+    def test_bind_bit_not_a_number(self, mssql_conn, output):
+        # '0' must not be sent as true.
+        with inout_proc(mssql_conn, 'bit') as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            with pytest.raises(TypeError):
+                proc.bind('0', _mssql.SQLBIT, '@io', output=output)
+            proc.bind(True, _mssql.SQLBIT, '@io', output=True)
+            proc.execute()
+            assert proc.parameters['@io'] is True
+
     def test_bind_uuid(self, mssql_conn):
         # FreeTDS >= 0.95 can't send a uniqueidentifier value to a stored
         # procedure (see testUuid), binding one to an output parameter
