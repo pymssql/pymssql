@@ -974,9 +974,11 @@ cdef class MSSQLConnection:
 
         if dbtype[0] in (SQLBIT, SQLBITN):
             # FreeTDS reads a single byte, allocate exactly that so the
-            # value is right on big-endian platforms too
+            # value is right on big-endian platforms too. Convert through
+            # int, as before, so that a non-numeric value such as '0' still
+            # raises TypeError instead of being sent as 1.
             tinyValue = <DBTINYINT *>PyMem_Malloc(sizeof(DBTINYINT))
-            tinyValue[0] = 1 if value else 0
+            tinyValue[0] = 1 if <int>value else 0
             dbValue[0] = <BYTE *>tinyValue
             return 0
 
