@@ -438,7 +438,9 @@ Functions
                   execution (in SQL DDL they are declared by using the
                   ``"output"`` suffix, e.g. ``"@aname varchar(10) output"``).
                   *value* is sent to the server as the input value of the
-                  parameter, pass ``None`` to send NULL.
+                  parameter, pass ``None`` to send NULL. A
+                  ``uniqueidentifier`` output parameter is the exception:
+                  FreeTDS can't send its value, so it is always sent as NULL.
 
    :param null: Boolean. Signals than NULL must be the value to be bound to the
                 argument of this input parameter.

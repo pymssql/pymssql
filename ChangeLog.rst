@@ -11,7 +11,23 @@ Bug fixes
 - ``MSSQLStoredProcedure.bind()`` and ``Cursor.callproc()`` send the value
   bound to an ``int``, ``bigint``, ``smallint``, ``tinyint``, ``bit``, ``real``
   or ``float`` output parameter instead of NULL, as they already did for
-  ``varchar`` and ``decimal`` (fixes #597). Bind ``None`` to send NULL.
+  ``varchar`` and ``decimal`` (fixes #597). Bind ``None`` to send NULL; a
+  ``uniqueidentifier`` output parameter is still always sent as NULL.
+
+  Compatibility note: code that bound a placeholder such as ``0`` to an
+  output parameter used to send NULL and now sends that value, so a procedure
+  that tests ``IF @param IS NULL`` can take a different branch. Bind ``None``
+  to keep the old behaviour.
+
+- An ``int`` or ``bit`` output parameter bound to ``None`` (``SQLINTN``,
+  ``SQLBITN``, or ``pymssql.output(bool)`` in ``callproc()``) is sent as NULL
+  instead of being left out, which made the server report a missing
+  parameter or shifted later positional parameters.
+
+- ``tinyint``, ``smallint`` and ``bit`` parameters are passed to FreeTDS in
+  their exact size, so their values are right on big-endian platforms, and
+  out-of-range ``tinyint`` and ``smallint`` values raise
+  ``MSSQLDriverException`` instead of being silently truncated.
 
 
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov

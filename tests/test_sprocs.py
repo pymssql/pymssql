@@ -423,6 +423,51 @@ class TestInputOutputParam:
             assert res == 0
             assert proc.parameters['@io'] is None
 
+    @pytest.mark.parametrize('dbtype, identifier', (
+        (_mssql.SQLINTN, 'int'),
+        (_mssql.SQLBITN, 'bit'),
+        ))
+    def test_bind_none_nullable(self, mssql_conn, dbtype, identifier):
+        # The parameter has no default, so it must be sent as NULL rather
+        # than left out.
+        with inout_proc(mssql_conn, identifier) as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(None, dbtype, '@io', output=True)
+            res = proc.execute()
+            assert res == 0
+            assert proc.parameters['@io'] is None
+
+    @pytest.mark.parametrize('dbtype, value', (
+        (_mssql.SQLINT1, 256),
+        (_mssql.SQLINT1, -1),
+        (_mssql.SQLINT2, 32768),
+        (_mssql.SQLINT2, -32769),
+        ))
+    @pytest.mark.parametrize('output', (False, True))
+    def test_bind_out_of_range(self, mssql_conn, dbtype, value, output):
+        # Out-of-range values raise instead of being truncated.
+        identifier = {_mssql.SQLINT1: 'tinyint', _mssql.SQLINT2: 'smallint'}[dbtype]
+        with inout_proc(mssql_conn, identifier) as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            with pytest.raises(_mssql.MSSQLDriverException, match='value cannot be'):
+                proc.bind(value, dbtype, '@io', output=output)
+            proc.bind(1, dbtype, '@io', output=True)
+            proc.execute()
+            assert proc.parameters['@io'] == 1
+
+    @pytest.mark.parametrize('dbtype, identifier, value', (
+        (_mssql.SQLINT1, 'tinyint', 0),
+        (_mssql.SQLINT1, 'tinyint', 255),
+        (_mssql.SQLINT2, 'smallint', -32768),
+        (_mssql.SQLINT2, 'smallint', 32767),
+        ))
+    def test_bind_range_limits(self, mssql_conn, dbtype, identifier, value):
+        with inout_proc(mssql_conn, identifier) as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(value, dbtype, '@io', output=True)
+            proc.execute()
+            assert proc.parameters['@io'] == value
+
     def test_bind_uuid(self, mssql_conn):
         # FreeTDS >= 0.95 can't send a uniqueidentifier value to a stored
         # procedure (see testUuid), binding one to an output parameter
@@ -440,6 +485,7 @@ class TestInputOutputParam:
         (pymssql.output(bool, True), True),
         (pymssql.output(float, 3.25), 3.25),
         (pymssql.output(int), None),
+        (pymssql.output(bool), None),
         ))
     def test_callproc(self, mssql_conn, param, expected):
         identifier = {int: 'bigint', bool: 'bit', float: 'float'}[param.type]

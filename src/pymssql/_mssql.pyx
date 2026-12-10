@@ -955,6 +955,8 @@ cdef class MSSQLConnection:
             int *dbtype, int *length) except -1:
         log("_mssql.MSSQLConnection.convert_python_value()")
         cdef int *intValue
+        cdef DBTINYINT *tinyValue
+        cdef DBSMALLINT *smallValue
         cdef double *dblValue
         cdef float *fltValue
         cdef PY_LONG_LONG *longValue
@@ -971,30 +973,45 @@ cdef class MSSQLConnection:
             return 0
 
         if dbtype[0] in (SQLBIT, SQLBITN):
-            intValue = <int *>PyMem_Malloc(sizeof(int))
-            intValue[0] = <int>value
-            dbValue[0] = <BYTE *><DBBIT *>intValue
+            # FreeTDS reads a single byte, allocate exactly that so the
+            # value is right on big-endian platforms too
+            tinyValue = <DBTINYINT *>PyMem_Malloc(sizeof(DBTINYINT))
+            tinyValue[0] = 1 if value else 0
+            dbValue[0] = <BYTE *>tinyValue
             return 0
 
         if dbtype[0] == SQLINTN:
             dbtype[0] = SQLINT4
 
-        if dbtype[0] in (SQLINT1, SQLINT2, SQLINT4):
+        if dbtype[0] == SQLINT1:
+            if value > 255:
+                raise MSSQLDriverException('value cannot be larger than 255')
+            elif value < 0:
+                raise MSSQLDriverException('value cannot be smaller than 0')
+            tinyValue = <DBTINYINT *>PyMem_Malloc(sizeof(DBTINYINT))
+            tinyValue[0] = <DBTINYINT>value
+            dbValue[0] = <BYTE *>tinyValue
+            return 0
+
+        if dbtype[0] == SQLINT2:
+            if value > 32767:
+                raise MSSQLDriverException('value cannot be larger than 32767')
+            elif value < -32768:
+                raise MSSQLDriverException('value cannot be smaller than -32768')
+            smallValue = <DBSMALLINT *>PyMem_Malloc(sizeof(DBSMALLINT))
+            smallValue[0] = <DBSMALLINT>value
+            dbValue[0] = <BYTE *>smallValue
+            return 0
+
+        if dbtype[0] == SQLINT4:
             if value > MAX_INT:
                 raise MSSQLDriverException('value cannot be larger than %d' % MAX_INT)
             elif value < MIN_INT:
                 raise MSSQLDriverException('value cannot be smaller than %d' % MIN_INT)
             intValue = <int *>PyMem_Malloc(sizeof(int))
             intValue[0] = <int>value
-            if dbtype[0] == SQLINT1:
-                dbValue[0] = <BYTE *><DBTINYINT *>intValue
-                return 0
-            if dbtype[0] == SQLINT2:
-                dbValue[0] = <BYTE *><DBSMALLINT *>intValue
-                return 0
-            if dbtype[0] == SQLINT4:
-                dbValue[0] = <BYTE *><DBINT *>intValue
-                return 0
+            dbValue[0] = <BYTE *><DBINT *>intValue
+            return 0
 
         if dbtype[0] == SQLINT8:
             longValue = <PY_LONG_LONG *>PyMem_Malloc(sizeof(PY_LONG_LONG))
@@ -1842,9 +1859,14 @@ cdef class MSSQLStoredProcedure:
         # Convert the PyObject to the db type
         self.conn.convert_python_value(value, &data, &dbtype, &length)
 
-        # We support nullable parameters by just not binding them
+        # We support nullable input parameters by just not binding them.
+        # An output parameter is always sent, as NULL, so that the server
+        # sees it and later positional parameters keep their place.
         if dbtype in (SQLINTN, SQLBITN) and data == NULL:
-            return
+            if not output:
+                return
+            if dbtype == SQLINTN:
+                dbtype = SQLINT4
 
         # Store the converted parameter in our parameter list so we can
         # free() it later.
@@ -1881,7 +1903,7 @@ cdef class MSSQLStoredProcedure:
         if dbtype == SQLBITN:
             if output:
                 max_length = 1
-                length = 0 if null else 1
+                length = 0 if (null or data == NULL) else 1
             else:
                 length = 1
 
