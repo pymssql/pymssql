@@ -697,6 +697,7 @@ class MSSQLConnection:
         element: Sequence[SqlValue],
         column_ids: Sequence[int] | None,
         unicode_column_ids: Collection[int] | None = None,
+        temporal_column_ids: Collection[int] | None = None,
     ) -> None:
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
 
