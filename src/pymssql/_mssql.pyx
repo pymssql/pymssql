@@ -161,6 +161,8 @@ cdef bytes HOSTNAME = socket.gethostname().encode('utf-8')
 cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
 
+cdef object BCP_MIN_DATE = datetime.date(1753, 1, 1)
+
 # Store the module version
 #: See :data:`pymssql.__full_version__`.
 __full_version__ = PYMSSQL_VERSION.decode('ascii')
@@ -234,7 +236,7 @@ cdef dict DBTYPES = {
     'unicode': SQLVARCHAR,
     'Decimal': SQLDECIMAL,
     'datetime': SQLDATETIME,
-    'date': SQLDATETIME,
+    'date': SQLDATE,
     'float': SQLFLT8,
     'bytes': SQLVARBINARY,
     'bytearray': SQLVARBINARY,
@@ -2180,7 +2182,8 @@ cdef class MSSQLConnection:
         if rows_inserted == -1:
             raise_MSSQLDatabaseException(self)
 
-    cpdef bcp_sendrow(self, object element, object column_ids, object unicode_column_ids=None):
+    cpdef bcp_sendrow(self, object element, object column_ids, object unicode_column_ids=None,
+                      object temporal_column_ids=None):
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
 
         :meta private:
@@ -2216,6 +2219,13 @@ cdef class MSSQLConnection:
                         is_none = 1
                     else:
                         db_type = py2db_type(type(col_value), col_value)
+                        # FreeTDS can silently change early dates when converting
+                        # the text to a temporal type, but not when storing text.
+                        if (db_type == SQLDATE and col_value < BCP_MIN_DATE
+                                and (temporal_column_ids is None or column_id in temporal_column_ids)):
+                            raise ValueError(
+                                f"bulk_copy() does not support dates before 1753-01-01 "
+                                f"for column {column_id}, got {col_value!r}")
                         bind_value = col_value
                         if (self.encode_utf16
                                 and unicode_column_ids is not None
