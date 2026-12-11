@@ -2,6 +2,16 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+General
+-------
+
+- bulk_copy(): store empty strings and empty binary values as empty instead of
+  NULL
+
+
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 =============================================
 
