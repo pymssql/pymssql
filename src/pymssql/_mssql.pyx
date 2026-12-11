@@ -452,6 +452,7 @@ cdef int db_sqlok(DBPROCESS *dbproc) except? 0:
     return rtc
 
 cdef void clr_err(MSSQLConnection conn):
+    global _mssql_last_msg_no, _mssql_last_msg_severity, _mssql_last_msg_state
     if conn != None:
         conn.last_msg_no = 0
         conn.last_msg_severity = 0
