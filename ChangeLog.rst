@@ -2,6 +2,26 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+General
+-------
+
+- bulk_copy() and callproc(): bind ``datetime.date`` as DATE instead of
+  rejecting it with ``TypeError``. bulk_copy() raises ``ValueError`` for
+  dates before 1753-01-01, because FreeTDS converts the date text on the
+  client and would store a different date; insert them with execute()
+  instead.
+- Behaviour change: ``pymssql.output(datetime.date)`` now declares the
+  parameter as DATE and returns a ``datetime.date`` instead of a
+  ``datetime.datetime``. If the procedure's output parameter is DATETIME,
+  the time part is lost; use ``pymssql.output(datetime.datetime)`` to keep
+  it. With a ``tds_version`` below 7.3, which has no DATE type, the
+  parameter is still declared as DATETIME and returns a
+  ``datetime.datetime``.
+
+
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 =============================================
 

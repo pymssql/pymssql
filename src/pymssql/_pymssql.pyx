@@ -466,6 +466,12 @@ cdef class Cursor:
                 param_output = False
 
             db_type = _mssql.py2db_type(param_type, param_value)
+            # A date with no value is declared as DATE, which only exists
+            # from TDS 7.3; a date with a value is sent as text.
+            if (db_type == _mssql.SQLDATE and param_value is None
+                    and self._source._conn.tds_version_tuple is not None
+                    and self._source._conn.tds_version_tuple < (7, 3)):
+                db_type = _mssql.SQLDATETIME
 
             proc.bind(param_value, db_type, output=param_output)
         try:
