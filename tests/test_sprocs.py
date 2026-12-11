@@ -296,6 +296,44 @@ class TestDateTimeConversion:
                     assert res == 0
                     assert input == proc.parameters['@out']
 
+    def test_date_callproc(self, subtests):
+        with pymssqlconn() as conn, stored_proc(conn._conn, 'date') as proc_name:
+            cursor = conn.cursor()
+            for input in (
+                datetime.date(1, 1, 1),
+                datetime.date(2009, 8, 27),
+                datetime.date(9999, 12, 31),
+                ):
+                with subtests.test(date=input):
+                    retval = cursor.callproc(
+                        proc_name, (input, pymssql.output(datetime.date)))
+                    assert type(retval[1]) is datetime.date
+                    assert retval[1] == input
+
+    def test_date_callproc_datetime_param(self, subtests):
+        with pymssqlconn() as conn, stored_proc(conn._conn, 'datetime') as proc_name:
+            cursor = conn.cursor()
+            with subtests.test("date into DATETIME input"):
+                retval = cursor.callproc(proc_name, (
+                    datetime.date(2009, 8, 27),
+                    pymssql.output(datetime.datetime)))
+                assert type(retval[1]) is datetime.datetime
+                assert retval[1] == datetime.datetime(2009, 8, 27)
+            with subtests.test("output(date) from DATETIME output"):
+                retval = cursor.callproc(proc_name, (
+                    datetime.datetime(2009, 8, 27, 13, 14, 15),
+                    pymssql.output(datetime.date)))
+                assert type(retval[1]) is datetime.date
+                assert retval[1] == datetime.date(2009, 8, 27)
+
+    def test_date_output_callproc_tds_7_2(self):
+        with pymssqlconn(tds_version='7.2') as conn, stored_proc(conn._conn, 'date') as proc_name:
+            retval = conn.cursor().callproc(proc_name, (
+                datetime.date(2009, 8, 27),
+                pymssql.output(datetime.date)))
+            assert type(retval[1]) is datetime.datetime
+            assert retval[1] == datetime.datetime(2009, 8, 27)
+
     def test_time(self, mssql_conn, subtests):
         with stored_proc(mssql_conn, 'time') as proc_name:
             for input in (

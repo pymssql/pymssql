@@ -98,6 +98,8 @@ cdef object connection_list_lock = Lock()
 cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
 
+cdef object BCP_MIN_DATE = datetime.date(1753, 1, 1)
+
 # Store the module version
 __full_version__ = PYMSSQL_VERSION.decode('ascii')
 __version__ = '.'.join(__full_version__.split('.')[:3])
@@ -166,7 +168,7 @@ cdef dict DBTYPES = {
     'unicode': SQLVARCHAR,
     'Decimal': SQLDECIMAL,
     'datetime': SQLDATETIME,
-    'date': SQLDATETIME,
+    'date': SQLDATE,
     'float': SQLFLT8,
     'bytes': SQLVARBINARY,
     'bytearray': SQLVARBINARY,
@@ -1731,6 +1733,12 @@ cdef class MSSQLConnection:
                         is_none = 1
                     else:
                         db_type = py2db_type(type(col_value), col_value)
+                        # FreeTDS converts the date text on the client and
+                        # silently stores a different date before 1753.
+                        if db_type == SQLDATE and col_value < BCP_MIN_DATE:
+                            raise ValueError(
+                                f"bulk_copy() does not support dates before "
+                                f"1753-01-01, got {col_value!r}")
                         bind_value = col_value
                         if (unicode_column_ids is not None
                                 and column_id in unicode_column_ids
