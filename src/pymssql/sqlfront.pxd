@@ -110,6 +110,9 @@ cdef extern from "sqlfront.h":
     int DBNOERR
     int DBRPCRETURN
 
+    ## Option Constants (dbsetopt/dbclropt) ##
+    int DBSETTIME
+
     int CI_ALTERNATE
     int CI_CURSOR
     int CI_REGULAR
@@ -481,6 +484,32 @@ cdef extern from "sqlfront.h":
     #   Returns:
     #     SUCCEED always
     RETCODE dbsettime(int)
+
+    # Set a DB-Library option for one connection. With DBSETTIME,
+    # char_param is the query timeout in seconds as a decimal string; values
+    # <= 0 are rejected, use dbclropt() to remove the timeout instead.
+    #
+    #   Parameters:
+    #     dbproc      the connection.
+    #     option      option constant, e.g. DBSETTIME.
+    #     char_param  option argument as a string.
+    #     int_param   unused for DBSETTIME.
+    #
+    #   Returns:
+    #     SUCCEED or FAIL
+    RETCODE dbsetopt(DBPROCESS *, int, const char *, int)
+
+    # Clear a DB-Library option for one connection. Clearing DBSETTIME makes
+    # the connection use the application-wide dbsettime() value again.
+    #
+    #   Parameters:
+    #     dbproc    the connection.
+    #     option    option constant, e.g. DBSETTIME.
+    #     param     option argument; may be NULL for DBSETTIME.
+    #
+    #   Returns:
+    #     SUCCEED or FAIL
+    RETCODE dbclropt(DBPROCESS *, int, const char *)
 
     # Send the SQL command to the server and wait for an answer.
     #

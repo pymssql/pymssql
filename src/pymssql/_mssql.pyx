@@ -543,12 +543,38 @@ cdef class MSSQLConnection:
         def __set__(self, value):
             cdef int val = int(value)
             cdef RETCODE rtc
+            cdef bytes val_bytes
+            cdef const char *via
             if val < 0:
                 raise ValueError("The 'query_timeout' attribute must be >= 0.")
 
-            # XXX: Currently this will set it application wide :-(
-            rtc = dbsettime(val)
+            if self.dbproc == NULL:
+                log("_mssql.MSSQLConnection.query_timeout: no DBPROCESS, not setting")
+                raise MSSQLDriverException(
+                    "Cannot set query_timeout: the connection is not open.")
+
+            # Set the timeout on this DBPROCESS only. dbsetopt(DBSETTIME)
+            # rejects values <= 0, so "no timeout" clears the option instead;
+            # the connection then uses the application-wide value, which
+            # pymssql leaves at 0 (it never calls dbsettime()).
+            if val > 0:
+                via = "dbsetopt"
+                val_bytes = str(val).encode('ascii')
+                rtc = dbsetopt(self.dbproc, DBSETTIME, val_bytes, 0)
+            else:
+                via = "dbclropt"
+                rtc = dbclropt(self.dbproc, DBSETTIME, NULL)
+
+            if PYMSSQL_DEBUG == 1:
+                fprintf(stderr, "+++ query_timeout: dbproc=%p set %d via %s -> %d\n",
+                    <void *>self.dbproc, val, via, rtc)
+            if rtc == FAIL:
+                log("_mssql.MSSQLConnection.query_timeout: setting the timeout failed")
             check_and_raise(rtc, self)
+            if rtc == FAIL:
+                # check_and_raise() raises only when a handler recorded an
+                # error; do not report success for a timeout that was not set.
+                raise MSSQLDriverException("Setting query_timeout failed.")
 
             # if all is fine then set our attribute
             self._query_timeout = val

@@ -75,6 +75,12 @@ class _TdsStub:
         self._thread.join(timeout=1)
         with self._clients_lock:
             for client in self._clients:
+                # close() alone does not end a connection that another thread
+                # is reading from; shutdown() makes the peer see EOF.
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 client.close()
 
     def _serve(self):
@@ -174,6 +180,86 @@ def test_query_timeout_does_not_deadlock_other_connections():
                 connection.close()
             for second in second_connections:
                 second.close()
+
+
+def _stub_connect(server, timeout):
+    return pymssql.connect(
+        server="127.0.0.1",
+        port=server.port,
+        user="sa",
+        password="test",
+        login_timeout=5,
+        timeout=timeout,
+        autocommit=True,
+    )
+
+
+def _timed_query(connection):
+    started = time.monotonic()
+    with pytest.raises(pymssql.OperationalError):
+        connection.cursor().execute("SELECT 1")
+    return time.monotonic() - started
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(60)
+def test_query_timeout_is_per_connection():
+    """Changing query_timeout on one connection leaves the others alone."""
+    with _TdsStub() as server:
+        conn_a = _stub_connect(server, timeout=4)
+        conn_b = _stub_connect(server, timeout=4)
+        try:
+            conn_a._conn.query_timeout = 1
+            assert conn_a._conn.query_timeout == 1
+            assert conn_b._conn.query_timeout == 4
+
+            elapsed_b = _timed_query(conn_b)
+            assert elapsed_b >= 3, (
+                "B timed out after %.1f s: A's query_timeout leaked into B" % elapsed_b)
+
+            elapsed_a = _timed_query(conn_a)
+            assert elapsed_a < 3, "A timed out after %.1f s, expected ~1 s" % elapsed_a
+        finally:
+            conn_a.close()
+            conn_b.close()
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(60)
+def test_query_timeout_zero_clears_connection_timeout():
+    """query_timeout = 0 after a positive value means "wait forever"."""
+    with _TdsStub() as server:
+        connection = _stub_connect(server, timeout=2)
+        connection._conn.query_timeout = 0
+        assert connection._conn.query_timeout == 0
+
+        errors = []
+        query_thread = threading.Thread(
+            target=_run_query, args=(connection, errors), daemon=True
+        )
+        query_thread.start()
+        query_thread.join(timeout=3.5)
+        still_blocked = query_thread.is_alive()
+    # Leaving the stub closes its sockets, which releases the blocked query.
+    query_thread.join(timeout=10)
+    try:
+        assert still_blocked, "query timed out although query_timeout was cleared"
+        assert not query_thread.is_alive()
+    finally:
+        if not query_thread.is_alive():
+            connection.close()
+
+
+@pytest.mark.timeout(30)
+def test_query_timeout_rejects_negative_values():
+    with _TdsStub() as server:
+        connection = _stub_connect(server, timeout=0)
+        try:
+            with pytest.raises(ValueError):
+                connection._conn.query_timeout = -1
+            assert connection._conn.query_timeout == 0
+        finally:
+            connection.close()
 
 
 @pytest.mark.slow
