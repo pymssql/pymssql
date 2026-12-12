@@ -25,6 +25,9 @@ cdef class MSSQLConnection:
     cdef int last_msg_line
     cdef int last_dbresults
     cdef int num_columns
+    #: bool: If true, every query is printed to stderr after formatting and
+    #: quoting, just before it is sent to *SQL Server*. This can help if you
+    #: suspect problems with formatting or quoting.
     cdef public bint debug_queries
     cdef char *last_msg_str
     cdef char *last_msg_srv
