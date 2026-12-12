@@ -109,9 +109,10 @@ Functions
         Default value: 1.
 
    .. warning::
-       Currently, setting *timeout* or *login_timeout* has a process-wide
-       effect because the FreeTDS db-lib API functions used to implement such
-       timeouts have a global effect.
+       Setting *login_timeout* has a process-wide effect: FreeTDS DB-Library
+       has no per-connection login timeout, so concurrent ``connect()`` calls
+       share the last value set. *timeout* applies to this connection only
+       (since 2.4.8).
 
    .. note::
        If you need to connect to Azure read the relevant :doc:`topic </azure>`.

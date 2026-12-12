@@ -206,9 +206,13 @@ Functions
 .. attribute:: MSSQLConnection.query_timeout
 
    Query timeout in seconds, default is 0, which means to wait indefinitely for
-   results. Due to the way DB-Library for C works, setting this property affects
-   all connections opened from the current Python script (or, very technically, all
-   connections made from this instance of dbinit()).
+   results. Setting this property affects only this connection. Setting it to 0
+   removes the connection's timeout. Negative values raise :exc:`ValueError`, and
+   setting it on a closed connection raises :exc:`MSSQLDriverException`.
+
+   .. versionchanged:: 2.4.8
+       The timeout applies to this connection only; it used to affect all
+       connections in the process.
 
 .. attribute:: MSSQLConnection.rows_affected
 

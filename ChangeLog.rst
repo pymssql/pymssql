@@ -8,6 +8,23 @@ Version 2.4.8 - unreleased
 General
 -------
 
+- The query timeout (``timeout`` in ``pymssql.connect()``,
+  ``MSSQLConnection.query_timeout``) now applies to its own connection only.
+  It used to be set for the whole process, so changing it on one connection
+  changed it on all of them. ``login_timeout`` is still process-wide.
+
+- Each failed connect reports its own error. Concurrent failing connects
+  could report another thread's error text, or "Unknown error", and a failed
+  connect could report the error number and severity of an earlier, more
+  severe failure.
+
+- The DB-Library error and message handlers find their connection directly
+  instead of scanning all open connections under a lock for every message.
+
+  Compatibility note: a connection that is dropped without ``close()`` is now
+  freed by the garbage collector, which closes it. It used to stay open until
+  the process ended.
+
 - Fix the UTC offset sent for time zone aware datetimes in query parameters
   and DATETIMEOFFSET values. The offset was cut out of the zone name, so
   ``zoneinfo`` zones such as Europe/Paris produced an invalid literal and
