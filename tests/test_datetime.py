@@ -269,3 +269,38 @@ class Test_DATETIMEOFFSET(TestCaseDATETIME2):
         assert isinstance(res, datetime.datetime)
         assert res.strftime('%z') != ''
         assert res == testval
+
+
+def test_date_type_constants_keep_their_values():
+    """SQLDATE, SQLTIME and SQLDATETIME2 keep the TDS type codes 40, 41 and 42.
+
+    Characterization test: these constants move from literals to the sybdb.h
+    names (SYBMSDATE etc.); the values must not change.
+    """
+    from pymssql import _mssql
+
+    assert _mssql.SQLDATE == 40
+    assert _mssql.SQLTIME == 41
+    assert _mssql.SQLDATETIME2 == 42
+    assert _mssql.SQLDATETIMEOFFSET == 43
+
+
+@pytest.mark.mssql_server_required
+def test_date_time_datetime2_decode_to_exact_python_types():
+    """DATE, TIME and DATETIME2 columns decode to date, time and datetime."""
+    conn = mssqlconn()
+    try:
+        if conn.tds_version < 7.3:
+            pytest.skip("DATE, TIME and DATETIME2 need TDS 7.3 or newer.")
+        row = conn.execute_row(
+            "SELECT CAST('2024-02-03' AS DATE) AS d,"
+            " CAST('04:05:06.123456' AS TIME) AS t,"
+            " CAST('2024-02-03 04:05:06.123456' AS DATETIME2) AS dt2")
+        assert type(row['d']) is datetime.date
+        assert row['d'] == datetime.date(2024, 2, 3)
+        assert type(row['t']) is datetime.time
+        assert row['t'] == datetime.time(4, 5, 6, 123456)
+        assert isinstance(row['dt2'], datetime.datetime)
+        assert row['dt2'] == datetime.datetime(2024, 2, 3, 4, 5, 6, 123456)
+    finally:
+        conn.close()

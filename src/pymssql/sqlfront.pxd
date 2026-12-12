@@ -157,6 +157,9 @@ cdef extern from "sqlfront.h":
         SYBTEXT
         SYBVARBINARY
         SYBVARCHAR
+        SYBMSDATE
+        SYBMSTIME
+        SYBMSDATETIME2
         SYBMSDATETIMEOFFSET
 
     ## Primary functions ##

@@ -182,9 +182,9 @@ SQLVARBINARY = SYBVARBINARY
 SQLVARCHAR = SYBVARCHAR
 SQLUUID = 36
 
-SQLDATE = 40
-SQLTIME = 41
-SQLDATETIME2 = 42
+SQLDATE = SYBMSDATE # 40
+SQLTIME = SYBMSTIME # 41
+SQLDATETIME2 = SYBMSDATETIME2 # 42
 SQLDATETIMEOFFSET = SYBMSDATETIMEOFFSET # 43
 
 ####################
@@ -460,9 +460,13 @@ cdef int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
         target.no[0] = msgno
         target.state[0] = msgstate
         target.line[0] = line
+        # strncpy() does not terminate a string that fills the buffer.
         strncpy(target.msgstr, msgtext, PYMSSQL_MSGSIZE)
+        target.msgstr[PYMSSQL_MSGSIZE - 1] = 0
         strncpy(target.srv, srvname, PYMSSQL_MSGSIZE)
+        target.srv[PYMSSQL_MSGSIZE - 1] = 0
         strncpy(target.proc, procname, PYMSSQL_MSGSIZE)
+        target.proc[PYMSSQL_MSGSIZE - 1] = 0
 
 
     return 0
