@@ -86,3 +86,19 @@ class ErrHandleTests(unittest.TestCase):
             connection, severity, dberr, oserr, dberrstr, oserrstr)
         self.assertEqual(values[0], 2)
         self.assertEqual(values[1], expect)
+
+
+def test_no_connection_error_state_is_reset_between_errors():
+    """Clearing the no-connection error state also resets number and severity.
+
+    _mssql.test_err_handler(None, ...) runs the error handler without a
+    connection and then clears the no-connection state, as a failed connect
+    does after raising. A second, lower-severity error must report its own
+    number and severity, not the first one's.
+    """
+    _mssql.test_err_handler(None, 10, 103, 1003, "first error", "first os error")
+    values = _mssql.test_err_handler(None, 8, 101, 0, "second error", None)
+
+    assert values[1] == b"DB-Lib error message 101, severity 8:\nsecond error\n"
+    assert values[2] == 101
+    assert values[3] == 8

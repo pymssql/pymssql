@@ -70,17 +70,62 @@ cdef extern from "version.h":
     const char *PYMSSQL_VERSION
 from . import exceptions
 
-# Vars to store messages from the server in
-cdef int _mssql_last_msg_no = 0
-cdef int _mssql_last_msg_severity = 0
-cdef int _mssql_last_msg_state = 0
-cdef int _mssql_last_msg_line = 0
-cdef char *_mssql_last_msg_str = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
-_mssql_last_msg_str[0] = <char>0
-cdef char *_mssql_last_msg_srv = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
-_mssql_last_msg_srv[0] = <char>0
-cdef char *_mssql_last_msg_proc = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
-_mssql_last_msg_proc[0] = <char>0
+import threading
+
+
+cdef class _NoConnErrorState:
+    """Last server/DB-Library message for errors that have no connection.
+
+    Errors raised before a DBPROCESS exists (during dbopen()), or after
+    close() has detached the connection, cannot be stored on an
+    MSSQLConnection. They are kept here instead, one object per thread (see
+    _no_conn_state), so concurrent failing connects do not overwrite each
+    other's messages.
+    """
+    cdef int last_msg_no
+    cdef int last_msg_severity
+    cdef int last_msg_state
+    cdef int last_msg_line
+    cdef char *last_msg_str
+    cdef char *last_msg_srv
+    cdef char *last_msg_proc
+
+    def __cinit__(self):
+        self.last_msg_str = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
+        self.last_msg_srv = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
+        self.last_msg_proc = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
+        if (self.last_msg_str == NULL or self.last_msg_srv == NULL
+                or self.last_msg_proc == NULL):
+            raise MemoryError()
+        self.last_msg_str[0] = 0
+        self.last_msg_srv[0] = 0
+        self.last_msg_proc[0] = 0
+
+    def __dealloc__(self):
+        PyMem_Free(self.last_msg_str)
+        PyMem_Free(self.last_msg_srv)
+        PyMem_Free(self.last_msg_proc)
+
+    cdef void clear(self):
+        # The same fields clr_err() resets for a connection.
+        self.last_msg_no = 0
+        self.last_msg_severity = 0
+        self.last_msg_state = 0
+        self.last_msg_str[0] = 0
+
+
+# Holds one _NoConnErrorState per thread, created on first use.
+cdef object _thread_state = threading.local()
+
+
+cdef _NoConnErrorState _no_conn_state():
+    """Return the calling thread's no-connection error state."""
+    cdef _NoConnErrorState state = getattr(_thread_state, 'no_conn_errors', None)
+    if state is None:
+        state = _NoConnErrorState()
+        _thread_state.no_conn_errors = state
+        log("_mssql: created no-connection error state for this thread")
+    return state
 
 cdef int _row_count = 0
 
@@ -285,7 +330,9 @@ cdef struct _MsgTarget:
 
 
 cdef void _select_msg_target(MSSQLConnection conn, _MsgTarget *target):
-    """Point target at conn's message buffers, or at the fallback if conn is None."""
+    """Point target at conn's message buffers, or at the calling thread's
+    no-connection error state if conn is None."""
+    cdef _NoConnErrorState state
     if conn is not None:
         target.msgstr = conn.last_msg_str
         target.srv = conn.last_msg_srv
@@ -295,13 +342,17 @@ cdef void _select_msg_target(MSSQLConnection conn, _MsgTarget *target):
         target.state = &conn.last_msg_state
         target.line = &conn.last_msg_line
     else:
-        target.msgstr = _mssql_last_msg_str
-        target.srv = _mssql_last_msg_srv
-        target.proc = _mssql_last_msg_proc
-        target.no = &_mssql_last_msg_no
-        target.severity = &_mssql_last_msg_severity
-        target.state = &_mssql_last_msg_state
-        target.line = &_mssql_last_msg_line
+        state = _no_conn_state()
+        if PYMSSQL_DEBUG == 1:
+            fprintf(stderr, "+++ no connection: using error state of thread %lu\n",
+                <unsigned long>threading.get_ident())
+        target.msgstr = state.last_msg_str
+        target.srv = state.last_msg_srv
+        target.proc = state.last_msg_proc
+        target.no = &state.last_msg_no
+        target.severity = &state.last_msg_severity
+        target.state = &state.last_msg_state
+        target.line = &state.last_msg_line
 
 
 ###################
@@ -328,13 +379,15 @@ cdef int err_handler(DBPROCESS *dbproc, int severity, int dberr, int oserr,
             "dberr = %d, oserr = %d, dberrstr = '%s',  oserrstr = '%s'); " \
             "DBDEAD(dbproc) = %d\n", <void *>dbproc, severity, dberr,
             oserr, dberrstr, oserrstr, DBDEAD(dbproc));
-        fprintf(stderr, "*** previous max severity = %d\n\n",
-            _mssql_last_msg_severity);
 
     # The connection, if any, is stored in the DBPROCESS user data (see
     # _connection_from_dbproc); no global lookup or lock is needed.
     conn = _connection_from_dbproc(dbproc, "err_handler")
     _select_msg_target(conn, &target)
+
+    if (PYMSSQL_DEBUG == 1 or PYMSSQL_DEBUG_ERRORS == 1):
+        fprintf(stderr, "*** previous max severity = %d\n\n",
+            target.severity[0]);
     if conn is not None and DBDEAD(dbproc):
         dbproc_dead = True
 
@@ -386,18 +439,19 @@ cdef int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
             "srvname = '%s', procname = '%s', line = %d)\n",
             dbproc, msgno, msgstate, severity, msgtext, srvname,
             procname, line);
-        fprintf(stderr, "+++ previous max severity = %d\n\n",
-            _mssql_last_msg_severity)
 
     conn = _connection_from_dbproc(dbproc, "msg_handler")
+    _select_msg_target(conn, &target)
+
+    if (PYMSSQL_DEBUG == 1):
+        fprintf(stderr, "+++ previous max severity = %d\n\n",
+            target.severity[0])
 
     if conn is not None and conn.msghandler is not None:
         conn.msghandler(msgstate, severity, srvname, procname, line, msgtext)
 
     if severity < _min_error_severity:
         return INT_CANCEL
-
-    _select_msg_target(conn, &target)
 
     # Calculate the maximum severity of all messages in a row
     # Fill the remaining fields as this is going to raise the exception
@@ -462,10 +516,7 @@ cdef void clr_err(MSSQLConnection conn):
         conn.last_msg_state = 0
         conn.last_msg_str[0] = 0
     else:
-        _mssql_last_msg_no = 0
-        _mssql_last_msg_severity = 0
-        _mssql_last_msg_state = 0
-        _mssql_last_msg_str[0] = 0
+        _no_conn_state().clear()
 
 cdef RETCODE db_cancel(MSSQLConnection conn):
     cdef RETCODE rtc
@@ -757,6 +808,11 @@ cdef class MSSQLConnection:
         # Set the login timeout
         # XXX: Currently this will set it application wide :-(
         dbsetlogintime(login_timeout)
+
+        # Errors during dbopen() go to this thread's no-connection state;
+        # start from a clean state so that a message left there earlier (for
+        # example during close()) is not reported as part of this connect.
+        clr_err(None)
 
         # Connect to the server
         with nogil:
@@ -2036,25 +2092,40 @@ cdef int check_cancel_and_raise(RETCODE rtc, MSSQLConnection conn) except 1:
         return maybe_raise_MSSQLDatabaseException(conn)
 
 cdef char *get_last_msg_str(MSSQLConnection conn):
-    return conn.last_msg_str if conn != None else _mssql_last_msg_str
+    # The thread-local keeps the state object, and so its buffer, alive.
+    cdef _NoConnErrorState state
+    if conn != None:
+        return conn.last_msg_str
+    state = _no_conn_state()
+    return state.last_msg_str
 
 cdef char *get_last_msg_srv(MSSQLConnection conn):
-    return conn.last_msg_srv if conn != None else _mssql_last_msg_srv
+    # The thread-local keeps the state object, and so its buffer, alive.
+    cdef _NoConnErrorState state
+    if conn != None:
+        return conn.last_msg_srv
+    state = _no_conn_state()
+    return state.last_msg_srv
 
 cdef char *get_last_msg_proc(MSSQLConnection conn):
-    return conn.last_msg_proc if conn != None else _mssql_last_msg_proc
+    # The thread-local keeps the state object, and so its buffer, alive.
+    cdef _NoConnErrorState state
+    if conn != None:
+        return conn.last_msg_proc
+    state = _no_conn_state()
+    return state.last_msg_proc
 
 cdef int get_last_msg_no(MSSQLConnection conn):
-    return conn.last_msg_no if conn != None else _mssql_last_msg_no
+    return conn.last_msg_no if conn != None else _no_conn_state().last_msg_no
 
 cdef int get_last_msg_severity(MSSQLConnection conn):
-    return conn.last_msg_severity if conn != None else _mssql_last_msg_severity
+    return conn.last_msg_severity if conn != None else _no_conn_state().last_msg_severity
 
 cdef int get_last_msg_state(MSSQLConnection conn):
-    return conn.last_msg_state if conn != None else _mssql_last_msg_state
+    return conn.last_msg_state if conn != None else _no_conn_state().last_msg_state
 
 cdef int get_last_msg_line(MSSQLConnection conn):
-    return conn.last_msg_line if conn != None else _mssql_last_msg_line
+    return conn.last_msg_line if conn != None else _no_conn_state().last_msg_line
 
 cdef int maybe_raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
     if get_last_msg_severity(conn) < min_error_severity:
