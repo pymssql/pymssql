@@ -24,7 +24,20 @@ _Row = TypeVar("_Row", default=TupleRow)
 
 ErrorHandlerResult = tuple[int, bytes, int, int, int]
 
-class datetime2(datetime.datetime): ...
+class datetime2(datetime.datetime):
+    """A :class:`datetime.datetime` that is sent with ``DATETIME2`` precision.
+
+    When a query parameter is a ``datetime2``, it is quoted with microseconds, as
+    ``DATETIME2`` accepts, even if the connection was not opened with
+    *use_datetime2*. Plain :class:`datetime.datetime` values are then sent with
+    milliseconds, as ``DATETIME`` accepts. It is also available as
+    ``pymssql.datetime2``.
+
+    Example:
+        >>> conn.execute_non_query('INSERT INTO t (d2) VALUES (%s)',
+        ...                        datetime2(2024, 1, 2, 3, 4, 5, 123456))
+    """
+
 
 __full_version__: str
 __version__: str
@@ -73,23 +86,44 @@ SQLDATETIMEOFFSET: int
 def py2db_type(py_type: type, value: SqlValue) -> int: ...
 
 class MSSQLException(Exception):
-    """
-    Base exception class for the MSSQL driver.
+    """Base class of the exceptions of the ``_mssql`` module.
+
+    The hierarchy is::
+
+        MSSQLException
+        |
+        +-- MSSQLDriverException
+        |
+        +-- MSSQLDatabaseException
     """
 
 class MSSQLDriverException(MSSQLException):
-    """
-    Inherits from the base class and raised when an error is caused within
-    the driver itself.
+    """Raised when there is a problem within ``_mssql`` itself.
+
+    Examples are insufficient memory for data structures, a failed DB-Library
+    call, or an operation on a closed connection.
     """
 
 class MSSQLDatabaseException(MSSQLException):
-    """
-    Raised when an error occurs within the database.
+    """Raised when there is a problem with the database.
+
+    Examples are a query syntax error or an invalid object name. The attributes
+    hold the details of the error as *SQL Server* reported it. ``args[0]`` is the
+    tuple ``(number, text)``. See the bottom of the :doc:`_mssql examples page
+    </_mssql_examples>` for how to use them.
     """
 
     @property
-    def message(self) -> str: ...
+    def message(self) -> str:
+        """str: The error message with its details, formatted for display.
+
+        The format is ``SQL Server message <number>, severity <severity>, state
+        <state>, procedure <procname>, line <line>:`` followed by a newline and
+        :attr:`text`. The procedure part is left out when :attr:`procname` is
+        empty.
+        """
+        ...
+
     @property
     def number(self) -> int: ...
     @property
@@ -109,33 +143,236 @@ login_timeout: int
 min_error_severity: int
 wait_callback: Callable[[int], object] | None
 
-def set_wait_callback(a_callable: Callable[[int], object] | None) -> None: ...
+def set_wait_callback(a_callable: Callable[[int], object] | None) -> None:
+    """Set a callback that is called while pymssql waits for the server.
+
+    This lets pymssql work with cooperative multi-tasking systems such as
+    gevent. The callback receives one argument: the file descriptor (handle) of
+    the network socket connected to the server. Its body should call the API of
+    your multi-tasking framework that makes the current greenlet yield the CPU to
+    its siblings while there is no incoming data on the socket. See the
+    :doc:`pymssql examples </pymssql_examples>` for a concrete example.
+
+    The callback applies to all connections. It is also available as
+    ``pymssql.set_wait_callback``.
+
+    A pymssql extension to the DB-API 2.0.
+
+    Args:
+        a_callable: The callback, or ``None`` to remove it.
+
+    Example::
+
+        def wait_callback(read_fileno):
+            # Yield to other greenlets until read_fileno is readable.
+            ...
+
+    .. versionadded:: 2.1.0
+    """
+    ...
+
 
 class MSSQLRowIterator(Generic[_Row]):
+    """Iterator over the rows of a connection's current result.
+
+    Returned by :meth:`MSSQLConnection.get_iterator` and ``iter(conn)``.
+
+    :meta private:
+    """
+
     def __init__(self, connection: MSSQLConnection, row_format: int) -> None: ...
     def __iter__(self) -> MSSQLRowIterator[_Row]: ...
     def __next__(self) -> _Row: ...
 
 class MSSQLConnection:
+    r"""A connection to an MS SQL Server database.
+
+    You make queries and obtain results through it. Create it with
+    :func:`_mssql.connect` or directly; both accept the arguments below. You can
+    use keyword arguments instead of positional arguments.
+
+    A connection is a context manager: leaving the ``with`` block closes it.
+    Iterating over it yields the rows of the current result as dicts.
+
+    Args:
+        server (str): Database server and instance to connect to. Valid examples
+            are:
+
+            * ``r'.\SQLEXPRESS'`` -- SQLEXPRESS instance on the local machine
+              (Windows only)
+            * ``r'(local)\SQLEXPRESS'`` -- same as above (Windows only)
+            * ``'SQLHOST'`` -- default instance at the default port (Windows only)
+            * ``'SQLHOST'`` -- specific instance at a specific port set up in
+              ``freetds.conf`` (Linux/\*nix only)
+            * ``'SQLHOST,1433'`` -- the given TCP port at the given host
+            * ``'SQLHOST:1433'`` -- the same as above
+            * ``'SQLHOST,5000'`` -- if you have set up an instance to listen on
+              port 5000
+            * ``'SQLHOST:5000'`` -- the same as above
+        user (str): Database user to connect as.
+        password (str): The user's password.
+        charset (str): Character set name to set for the connection.
+        database (str): The database to use after connecting. By default SQL Server
+            selects the default database of the login.
+        appname (str): The application name to use for the connection. Defaults
+            to ``"pymssql=<version>"``.
+        port (str): The TCP port to use to connect to the server. It is added to
+            *server* unless *server* has a port or an instance name.
+        tds_version (str): TDS protocol version to ask for: ``'4.2'``, ``'7.0'``,
+            ``'7.1'``, ``'7.2'``, ``'7.3'`` or ``'7.4'`` (``'8.0'`` means
+            ``'7.1'``). When ``None`` (the default), the version configured in
+            FreeTDS is used.
+        encryption (str): Whether to encrypt the connection; supported for
+            Microsoft servers. Possible values are ``'off'`` (disable encryption),
+            ``'request'`` (encrypt if available) and ``'require'`` (allow only
+            encrypted connections). ``'default'`` selects the FreeTDS default,
+            which is ``'request'`` for TDS 7.1 and later and ``'off'`` otherwise.
+            When ``None``, the FreeTDS configuration (e.g. ``freetds.conf``)
+            applies. The setting applies to this connection only and does not
+            require ``encryption`` in ``freetds.conf``.
+        read_only (bool): Tell the server that only read-only queries will be
+            sent. Supported from SQL Server 2012.
+        use_datetime2 (bool): Whether :class:`datetime.datetime` query
+            parameters are sent with microseconds, as ``DATETIME2`` accepts,
+            instead of milliseconds, as ``DATETIME`` accepts. See
+            :class:`datetime2`.
+        conn_properties (str | Iterable[str]): SQL queries to send to the server
+            after the connection is established. An iterable is joined with
+            spaces. When ``None``, the default is:
+
+            .. code-block:: sql
+
+                SET ARITHABORT ON;
+                SET CONCAT_NULL_YIELDS_NULL ON;
+                SET ANSI_NULLS ON;
+                SET ANSI_NULL_DFLT_ON ON;
+                SET ANSI_PADDING ON;
+                SET ANSI_WARNINGS ON;
+                SET ANSI_NULL_DFLT_ON ON;
+                SET CURSOR_CLOSE_ON_COMMIT ON;
+                SET QUOTED_IDENTIFIER ON;
+                SET TEXTSIZE 2147483647;
+
+    Raises:
+        ValueError: *encryption* is not one of the supported values.
+        MSSQLException: *tds_version* is not recognized.
+        MSSQLDatabaseException: The server reported an error while connecting.
+        MSSQLDriverException: DB-Library failed, e.g. it could not set up the
+            login or the connection properties, or the connection failed and the
+            server gave no error message.
+
+    .. versionadded:: 2.1.1
+        The *conn_properties* parameter.
+
+    .. versionchanged:: 2.1.1
+        Before 2.1.1, the initialization queries now specified by
+        *conn_properties* were not customizable and were hard-coded to the
+        default shown above.
+
+    .. versionadded:: 2.1.1
+        The ability to connect to Azure.
+
+    .. versionchanged:: 2.2.0
+        The default value of the *tds_version* parameter was changed to ``None``.
+        Between versions 2.0.0 and 2.1.2 its default value was ``'7.1'``.
+
+    .. versionadded:: 2.2.8
+        The *encryption* and *read_only* parameters.
+    """
+
     debug_queries: bool
     @property
-    def charset(self) -> str | None: ...
+    def charset(self) -> str | None:
+        """str: The character set name passed to the constructor, or ``None``."""
+        ...
+
     @property
-    def connected(self) -> bool: ...
+    def connected(self) -> bool:
+        """bool: ``True`` if the connection to a database is open."""
+        ...
+
     @property
-    def identity(self) -> SqlValue: ...
+    def identity(self) -> SqlValue:
+        """The identity value of the last inserted row.
+
+        ``None`` if the previous operation did not insert a row into a table with
+        an identity column. Reading it runs ``SELECT SCOPE_IDENTITY()``, which
+        discards any pending results.
+
+        Example:
+            >>> conn.execute_non_query("INSERT INTO persons (name) VALUES ('John')")
+            >>> print(f"Last inserted row has ID = {conn.identity}")
+            Last inserted row has ID = 178
+        """
+        ...
+
     @property
-    def query_timeout(self) -> int: ...
+    def query_timeout(self) -> int:
+        """int: Query timeout in seconds.
+
+        The default, 0, means to wait for results indefinitely. Setting this
+        property affects only this connection; setting it to 0 removes the
+        connection's timeout.
+
+        Raises:
+            ValueError: The new value is less than 0.
+            MSSQLDriverException: The connection is closed, or setting the
+                timeout failed.
+
+        .. versionchanged:: 2.4.8
+            The timeout applies to this connection only; it used to affect all
+            connections in the process.
+        """
+        ...
+
     @query_timeout.setter
     def query_timeout(self, value: int) -> None: ...
     @property
-    def rows_affected(self) -> int: ...
+    def rows_affected(self) -> int:
+        """int: The number of rows affected by the last query.
+
+        For ``SELECT`` statements this value is only meaningful after reading all
+        rows.
+        """
+        ...
+
     @property
-    def tds_version(self) -> float | None: ...
+    def tds_version(self) -> float | None:
+        """float: The TDS version used by this connection.
+
+        One of ``4.2``, ``5.0``, ``7.0``, ``7.1``, ``7.2``, ``7.3``, ``7.4``, or
+        ``None`` if no TDS version could be detected.
+
+        .. versionchanged:: 2.1.3
+            ``7.3`` was added as a possible value.
+
+        .. versionchanged:: 2.1.4
+            For correctness and consistency the value used to indicate TDS 7.1
+            changed from ``8.0`` to ``7.1``.
+        """
+        ...
+
     @property
-    def tds_version_tuple(self) -> tuple[int, int] | None: ...
+    def tds_version_tuple(self) -> tuple[int, int] | None:
+        """tuple: The TDS version used by this connection, as a tuple.
+
+        The tuple form is easier to parse and compare in code. One of ``(4, 2)``,
+        ``(5, 0)``, ``(7, 0)``, ``(7, 1)``, ``(7, 2)``, ``(7, 3)``, ``(7, 4)``, or
+        ``None`` if no TDS version could be detected.
+
+        .. versionadded:: 2.2.0
+        """
+        ...
+
     @property
-    def max_query_size(self) -> int: ...
+    def max_query_size(self) -> int:
+        """int: The maximum size in bytes of a batch sent by :meth:`executemany`.
+
+        The default is 127 MiB. :meth:`executemany` sends a batch earlier if
+        adding the next query would make it reach this size. Read/write.
+        """
+        ...
+
     @max_query_size.setter
     def max_query_size(self, value: int) -> None: ...
     def __init__(
@@ -154,198 +391,297 @@ class MSSQLConnection:
         conn_properties: str | list[str] | None = None,
     ) -> None: ...
     def __dealloc__(self) -> None: ...
-    def __enter__(self) -> MSSQLConnection: ...
-    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None: ...
-    def __iter__(self) -> MSSQLRowIterator[DictRow]: ...
-    def set_msghandler(self, handler: Callable[[int, int, bytes, bytes, int, bytes], object] | None) -> None:
-        """
-        set_msghandler(handler) -- set the msghandler for the connection
+    def __enter__(self) -> MSSQLConnection:
+        """Return the connection itself, for use in a ``with`` statement."""
+        ...
 
-        This function allows setting a msghandler for the connection to
-        allow a client to gain access to the messages returned from the
-        server.
+    def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None:
+        """Close the connection when the ``with`` block is left."""
+        ...
+
+    def __iter__(self) -> MSSQLRowIterator[DictRow]:
+        """Return an iterator over the rows of the current result.
+
+        Each row is a dict keyed by both the 0-based column index and the column
+        name. Use :meth:`get_iterator` to get rows as tuples.
+
+        Raises:
+            MSSQLDriverException: The connection is closed.
+
+        .. versionadded:: 2.1.0
+        """
+        ...
+
+    def set_msghandler(self, handler: Callable[[int, int, bytes, bytes, int, bytes], object] | None) -> None:
+        """Set a handler for the messages the server returns on this connection.
+
+        The handler is called for every message, including informational ones
+        such as ``PRINT`` output. *msgstate*, *severity* and *line* are integers;
+        *srvname*, *procname* and *msgtext* are bytes.
+
+        Args:
+            handler: A callable with the signature shown below, or ``None`` to
+                remove the handler.
+
+        Example::
+
+            def my_msg_handler(msgstate, severity, srvname, procname, line, msgtext):
+                # The body of the message handler.
+                ...
+
+        .. versionadded:: 2.1.1
         """
         ...
 
     def cancel(self) -> None:
-        """
-        cancel() -- cancel all pending results.
+        """Cancel all pending results of the last SQL operation.
 
-        This function cancels all pending results from the last SQL operation.
-        It can be called more than once in a row. No exception is raised in
-        this case.
+        It can be called more than once in a row; no exception is raised in this
+        case.
+
+        Raises:
+            MSSQLDriverException: The connection is closed.
         """
         ...
 
     def close(self) -> None:
-        """
-        close() -- close connection to an MS SQL Server.
+        """Close the connection and free all memory it uses.
 
-        This function tries to close the connection.  It can be called more than once in a row. No exception is raised
-        in this case.
+        It can be called more than once in a row; no exception is raised in this
+        case.
         """
         ...
 
-    def mark_disconnected(self) -> None: ...
-    def execute_non_query(self, query_string: str, params: QueryParams = ...) -> None:
+    def mark_disconnected(self) -> None:
+        """Mark the connection as closed; used by :meth:`close`.
+
+        :meta private:
         """
-        execute_non_query(query_string, params=NoParams)
+        ...
 
-        This method sends a query to the MS SQL Server to which this object
-        instance is connected. After completion, its results (if any) are
-        discarded. An exception is raised on failure. If there are any pending
-        results or rows prior to executing this command, they are silently
-        discarded. This method accepts Python formatting. Please see
-        execute_query() for more details.
+    def execute_non_query(self, query_string: str, params: QueryParams = ...) -> None:
+        """Send a query to the server and discard its results.
 
-        This method is useful for INSERT, UPDATE, DELETE and for Data
+        Pending results or rows of a previous command are discarded silently.
+        The query may contain parameter placeholders, which are replaced with the
+        properly quoted *params*, as in :meth:`execute_query`.
+
+        This method is useful for ``INSERT``, ``UPDATE``, ``DELETE`` and for Data
         Definition Language commands, i.e. when you need to alter your database
-        schema.
+        schema. Afterwards :attr:`rows_affected` holds the number of rows affected
+        by the last SQL command.
 
-        After calling this method, rows_affected property contains number of
-        rows affected by the last SQL command.
+        Args:
+            query_string (str): The SQL to execute.
+            params: A single value, a tuple or a dict of parameters.
+
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: The connection is closed.
         """
         ...
 
     def execute_query(self, query_string: str, params: QueryParams = ...) -> None:
-        """
-        execute_query(query_string, params=NoParams)
+        """Send a query that returns results to the server.
 
-        This method sends a query to the MS SQL Server to which this object
-        instance is connected. An exception is raised on failure. If there
-        are pending results or rows prior to executing this command, they
-        are silently discarded. After calling this method you may iterate
-        over the connection object to get rows returned by the query.
+        Pending results or rows of a previous command are discarded silently.
+        After this call, iterate over the connection to get the rows returned by
+        the query. After all rows have been read, :attr:`rows_affected` holds the
+        number of rows returned by the last command (this is how SQL Server
+        reports it).
 
-        You can use Python formatting here and all values get properly
-        quoted:
+        Python formatting can be used in the query, and all values get properly
+        quoted. This method is intended for queries that return results, such as
+        ``SELECT``.
+
+        Args:
+            query_string (str): The SQL to execute.
+            params: A single value, a tuple or a dict of parameters.
+
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: The connection is closed.
+
+        Example::
+
             conn.execute_query('SELECT * FROM empl WHERE id=%d', 13)
-            conn.execute_query('SELECT * FROM empl WHERE id IN %s', ((5,6),))
+            conn.execute_query('SELECT * FROM empl WHERE id IN %s', ((5, 6),))
             conn.execute_query('SELECT * FROM empl WHERE name=%s', 'John Doe')
             conn.execute_query('SELECT * FROM empl WHERE name LIKE %s', 'J%')
-            conn.execute_query('SELECT * FROM empl WHERE name=%(name)s AND \
-                city=%(city)s', { 'name': 'John Doe', 'city': 'Nowhere' } )
-            conn.execute_query('SELECT * FROM cust WHERE salesrep=%s \
-                AND id IN (%s)', ('John Doe', (1,2,3)))
-            conn.execute_query('SELECT * FROM empl WHERE id IN %s',\
-                (tuple(xrange(4)),))
-            conn.execute_query('SELECT * FROM empl WHERE id IN %s',\
-                (tuple([3,5,7,11]),))
-
-        This method is intended to be used on queries that return results,
-        i.e. SELECT. After calling this method AND reading all rows from,
-        result rows_affected property contains number of rows returned by
-        last command (this is how MS SQL returns it).
+            conn.execute_query(
+                'SELECT * FROM empl WHERE name=%(name)s AND city=%(city)s',
+                {'name': 'John Doe', 'city': 'Nowhere'})
+            conn.execute_query('SELECT * FROM cust WHERE salesrep=%s AND id IN (%s)',
+                               ('John Doe', (1, 2, 3)))
+            conn.execute_query('SELECT * FROM empl WHERE id IN %s', (tuple(range(4)),))
+            conn.execute_query('SELECT * FROM empl WHERE id IN %s', ((3, 5, 7, 11),))
         """
         ...
 
     def execute_row(self, query_string: str, params: QueryParams = ...) -> DictRow | None:
-        """
-        execute_row(query_string, params=NoParams)
+        """Send a query to the server and return the first row of the result.
 
-        This method sends a query to the MS SQL Server to which this object
-        instance is connected, then returns first row of data from result.
+        Pending results or rows of a previous command are discarded silently.
+        The query may contain parameter placeholders, which are replaced with the
+        properly quoted *params*, as in :meth:`execute_query`.
 
-        An exception is raised on failure. If there are pending results or
-        rows prior to executing this command, they are silently discarded.
+        This method is useful if you want just a single row and don't want to
+        iterate over the connection. It works the same as ``next(iter(conn))``.
+        Remaining rows, if any, can still be iterated after calling this method.
 
-        This method accepts Python formatting. Please see execute_query()
-        for details.
+        Args:
+            query_string (str): The SQL to execute.
+            params: A single value, a tuple or a dict of parameters.
 
-        This method is useful if you want just a single row and don't want
-        or don't need to iterate, as in:
+        Returns:
+            dict: The row, keyed by both the 0-based column index and the column
+            name, or ``None`` if the result has no rows.
 
-        conn.execute_row('SELECT * FROM employees WHERE id=%d', 13)
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: The connection is closed.
 
-        This method works exactly the same as 'iter(conn).next()'. Remaining
-        rows, if any, can still be iterated after calling this method.
+        Example::
+
+            empinfo = conn.execute_row('SELECT * FROM employees WHERE empid=%d', 10)
         """
         ...
 
     def execute_scalar(self, query_string: str, params: QueryParams = ...) -> SqlValue:
-        """
-        execute_scalar(query_string, params=NoParams)
+        """Send a query to the server and return the first column of the first row.
 
-        This method sends a query to the MS SQL Server to which this object
-        instance is connected, then returns first column of first row from
-        result. An exception is raised on failure. If there are pending
+        Pending results or rows of a previous command are discarded silently.
+        The query may contain parameter placeholders, which are replaced with the
+        properly quoted *params*, as in :meth:`execute_query`.
 
-        results or rows prior to executing this command, they are silently
-        discarded.
+        This method is useful if you want just a single value. It works the same
+        as ``next(iter(conn))[0]``. Remaining rows, if any, can still be iterated
+        after calling this method.
 
-        This method accepts Python formatting. Please see execute_query()
-        for details.
+        Args:
+            query_string (str): The SQL to execute.
+            params: A single value, a tuple or a dict of parameters.
 
-        This method is useful if you want just a single value, as in:
-            conn.execute_scalar('SELECT COUNT(*) FROM employees')
+        Returns:
+            The value, or ``None`` if the result has no rows.
 
-        This method works in the same way as 'iter(conn).next()[0]'.
-        Remaining rows, if any, can still be iterated after calling this
-        method.
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: The connection is closed.
+
+        Example::
+
+            count = conn.execute_scalar('SELECT COUNT(*) FROM employees')
         """
         ...
 
     def executemany(
         self, query_string: str, seq_of_parameters: Sequence[QueryParams], batch_size: int
-    ) -> None: ...
+    ) -> None:
+        """Execute a query once for each set of parameters, in batches.
+
+        The formatted queries are joined with ``;`` and sent *batch_size* at a
+        time. A batch is sent earlier if adding the next query would make it reach
+        :attr:`max_query_size`. The results of each batch are read and discarded,
+        except those of the last batch.
+
+        Args:
+            query_string (str): The SQL to execute; see :meth:`execute_query` for
+                the placeholders.
+            seq_of_parameters (Sequence): The parameters for each execution; it
+                must support :func:`len`.
+            batch_size (int): The maximum number of queries sent at a time.
+
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: The connection is closed.
+        """
+        ...
+
     def get_header(self) -> tuple[ColumnDescription, ...] | None:
-        """
-        get_header() -- get the Python DB-API compliant header information.
+        """Return the DB-API compliant description of the current result.
 
-        This method is infrastructure and doesn't need to be called by your
-        code. It returns a list of 7-element tuples describing the current
-        result header. Only name and DB-API compliant type is filled, rest
-        of the data is None, as permitted by the specs.
+        This method is infrastructure and doesn't need to be called by your code.
+        Only the name and the DB-API type code are filled; the rest is ``None``,
+        as the specification permits.
+
+        Returns:
+            tuple: One 7-item tuple per column, or ``None`` if the current result
+            has no columns.
         """
         ...
 
     @overload
-    def get_iterator(self, row_format: Literal[1]) -> MSSQLRowIterator[TupleRow]: ...
-    @overload
-    def get_iterator(self, row_format: Literal[2]) -> MSSQLRowIterator[DictRow]:
-        """
-        get_iterator(row_format) -- allows the format of the iterator to be specified
+    def get_iterator(self, row_format: Literal[1]) -> MSSQLRowIterator[TupleRow]:
+        """Return an iterator over the rows of the current result.
 
-        While the iter(conn) call will always return a dictionary, this
-        method allows the return type of the row to be specified.
+        ``iter(conn)`` always returns rows as dicts; this method lets you choose.
+
+        Args:
+            row_format (int): :data:`ROW_FORMAT_TUPLE` for tuples or
+                :data:`ROW_FORMAT_DICT` for dicts keyed by both the 0-based column
+                index and the column name.
+
+        Raises:
+            MSSQLDriverException: The connection is closed.
         """
         ...
+
+    @overload
+    def get_iterator(self, row_format: Literal[2]) -> MSSQLRowIterator[DictRow]: ...
 
     def init_procedure(self, procname: str) -> MSSQLStoredProcedure:
-        """
-        init_procedure(procname) -- creates and returns a MSSQLStoredProcedure
-        object.
+        """Prepare a call of a stored procedure.
 
-        This methods initializes a stored procedure or function on the server
-        and creates a MSSQLStoredProcedure object that allows parameters to
-        be bound.
+        Args:
+            procname (str): The name of the stored procedure.
+
+        Returns:
+            MSSQLStoredProcedure: An object to bind parameters to and execute the
+            procedure with.
+
+        Raises:
+            MSSQLDriverException: The TDS version of the connection is below 7.0,
+                which has no remote procedure calls, or cannot be detected.
         """
         ...
 
     def nextresult(self) -> int | None:
-        """
-        nextresult() -- move to the next result, skipping all pending rows.
+        """Move to the next result, skipping all pending rows.
 
-        This method fetches and discards any rows remaining from the current
-        resultset, then it advances to the next (if any) resultset. Returns
-        True if the next resultset is available, otherwise None.
+        Any rows remaining in the current result are fetched and discarded.
+
+        Returns:
+            ``1`` if another result is available, ``None`` otherwise.
+
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: The connection is closed.
         """
         ...
 
     def select_db(self, dbname: str) -> None:
-        """
-        select_db(dbname) -- Select the current database.
+        """Make the given database the current one.
 
-        This function selects the given database. An exception is raised on
-        failure.
+        Args:
+            dbname (str): The name of the database.
+
+        Note:
+            The result of DB-Library's ``dbuse()`` is not checked, so no exception
+            is raised here if the database cannot be used. Check the current
+            database with :meth:`cur_db_name`.
         """
         ...
 
     def cur_db_name(self) -> str:
-        """
-        cur_db_name() -- Gets the current database name.
+        """Return the name of the current database of the connection.
 
-        This function returns the name of the current database.
+        Change the current database with :meth:`select_db`.
+
+        Returns:
+            str: The database name.
+
+        .. versionadded:: 2.3.10
         """
         ...
     def bcp_sendrow(
@@ -353,15 +689,41 @@ class MSSQLConnection:
         element: Sequence[SqlValue],
         column_ids: Sequence[int] | None,
         unicode_column_ids: Collection[int] | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
+
+        :meta private:
+        """
+        ...
+
 
 class MSSQLStoredProcedure:
+    """A call of a stored procedure.
+
+    Create it with :meth:`MSSQLConnection.init_procedure`, then :meth:`bind` the
+    parameters and :meth:`execute` it. It needs TDS 7.0 or later.
+    """
+
     @property
-    def connection(self) -> MSSQLConnection: ...
+    def connection(self) -> MSSQLConnection:
+        """MSSQLConnection: The underlying connection."""
+        ...
+
     @property
-    def name(self) -> bytes: ...
+    def name(self) -> bytes:
+        """bytes: The name of the procedure that this object represents."""
+        ...
+
     @property
-    def parameters(self) -> DictRow: ...
+    def parameters(self) -> DictRow:
+        """dict: The parameters that have been bound to this procedure.
+
+        Each value is stored under its 0-based position and, if it has one, under
+        its name. After :meth:`execute` the values of output parameters are
+        replaced with the values the procedure returned.
+        """
+        ...
+
     def __init__(self, name: bytes, connection: MSSQLConnection) -> None: ...
     def __dealloc__(self) -> None: ...
     def bind(
@@ -373,30 +735,93 @@ class MSSQLStoredProcedure:
         null: int | bool = False,
         max_length: int = -1,
     ) -> None:
-        """
-        bind(value, data_type, param_name = None, output = False,
-            null = False, max_length = -1) -- bind a parameter
+        """Bind a parameter to the stored procedure.
 
-        This method binds a parameter to the stored procedure.
+        *value* and *dbtype* are mandatory, the rest is optional. Named
+        parameters cannot follow positional ones. An input parameter of an
+        ``SQLINTN`` or ``SQLBITN`` type whose value is ``None`` is not bound, so
+        the procedure's default applies.
+
+        Args:
+            value: The value of the parameter.
+            dbtype (int): One of the ``SQL*`` constants of this module:
+                ``SQLBINARY``, ``SQLBIT``, ``SQLBITN``, ``SQLCHAR``,
+                ``SQLDATETIME``, ``SQLDATETIM4``, ``SQLDATETIMN``, ``SQLDECIMAL``,
+                ``SQLFLT4``, ``SQLFLT8``, ``SQLFLTN``, ``SQLIMAGE``, ``SQLINT1``,
+                ``SQLINT2``, ``SQLINT4``, ``SQLINT8``, ``SQLINTN``, ``SQLMONEY``,
+                ``SQLMONEY4``, ``SQLMONEYN``, ``SQLNUMERIC``, ``SQLREAL``,
+                ``SQLTEXT``, ``SQLVARBINARY``, ``SQLVARCHAR``, ``SQLUUID``,
+                ``SQLDATE``, ``SQLTIME``, ``SQLDATETIME2`` or
+                ``SQLDATETIMEOFFSET``.
+            param_name (str): The name of the parameter, in ``"@name"`` form.
+                When ``None``, the parameter is positional.
+            output (bool): The direction of the parameter. ``True`` means an
+                output parameter, i.e. one that returns a value after the
+                procedure has run (declared with the ``output`` suffix in SQL,
+                e.g. ``@aname varchar(10) output``). *value* is sent to the server
+                as the input value of the parameter; pass ``None`` to send NULL.
+                A ``uniqueidentifier`` output parameter is the exception: FreeTDS
+                can't send its value, so it is always sent as NULL.
+            null (bool): Send NULL as the value of this input parameter.
+            max_length (int): The maximum length of the data returned in this
+                parameter by the stored procedure.
+
+        Raises:
+            MSSQLDriverException: A named parameter follows a positional one, or
+                the value cannot be converted or is out of range for *dbtype*.
+            TypeError: The value has the wrong Python type for *dbtype*.
+            MSSQLDatabaseException: DB-Library rejected the parameter.
         """
         ...
 
-    def execute(self) -> int: ...
+    def execute(self) -> int:
+        """Run the stored procedure.
+
+        Afterwards the values of output parameters are available in
+        :attr:`parameters`, and the procedure's result sets can be read from the
+        connection.
+
+        Returns:
+            int: The return status of the procedure.
+
+        Raises:
+            MSSQLDatabaseException: The server reported an error.
+        """
+        ...
+
 
 def remove_locale(value: bytes) -> bytes: ...
 
 _re_pos_param: re.Pattern[bytes]
 _re_name_param: re.Pattern[bytes]
 
-def quote_simple_value(value: SqlValue, use_datetime2: bool = False, charset: str = "utf-8") -> bytes: ...
+def quote_simple_value(value: SqlValue, use_datetime2: bool = False, charset: str = "utf-8") -> bytes:
+    """Quote a single value as an SQL literal; exposed for unit tests.
+
+    :meta private:
+    """
+    ...
+
 def quote_data(
     data: TupleRow | list[SqlValue] | DictRow,
     use_datetime2: bool = False,
     charset: str = "utf-8",
-) -> dict[int | str, bytes] | tuple[bytes, ...]: ...
+) -> dict[int | str, bytes] | tuple[bytes, ...]:
+    """Quote a value, sequence or dict as SQL literals; exposed for unit tests.
+
+    :meta private:
+    """
+    ...
+
 def substitute_params(
     toformat: str | bytes, params: QueryParams = ..., use_datetime2: bool = False, charset: str = "utf-8"
-) -> bytes: ...
+) -> bytes:
+    """Substitute quoted parameters into a query; exposed for unit tests.
+
+    :meta private:
+    """
+    ...
+
 def connect(
     server: str = "localhost",
     user: str | None = None,
@@ -410,7 +835,14 @@ def connect(
     read_only: bool = False,
     use_datetime2: bool = False,
     conn_properties: str | list[str] | None = None,
-) -> MSSQLConnection: ...
+) -> MSSQLConnection:
+    """Create a :class:`MSSQLConnection`; accepts its arguments.
+
+    Returns:
+        MSSQLConnection: The new connection.
+    """
+    ...
+
 
 MssqlDatabaseException = MSSQLDatabaseException
 MssqlDriverException = MSSQLDriverException
@@ -424,28 +856,42 @@ def test_err_handler(
     dberrstr: str | None,
     oserrstr: str | None,
 ) -> ErrorHandlerResult:
-    """
-    Expose err_handler function and its side effects to facilitate testing.
+    """Call the DB-Library error handler and return its side effects; for tests.
+
+    :meta private:
     """
     ...
 
 def get_max_connections() -> int:
-    """
-    Get maximum simultaneous connections db-lib will open to the server.
+    """Return the maximum number of simultaneous database connections.
+
+    This is the number of connections DB-Library allows to be open at any given
+    time. FreeTDS sets it to 4096 (``TDS_MAX_CONN``) when it is initialized.
+
+    Returns:
+        int: The current limit.
     """
     ...
 
 def set_max_connections(limit: int) -> None:
-    """
-    Set maximum simultaneous connections db-lib will open to the server.
+    """Set the maximum number of simultaneous database connections.
 
-    :param limit: the connection limit
-    :type limit: int
+    This is the number of connections DB-Library allows to be open at any given
+    time. The FreeTDS default is 4096 (``TDS_MAX_CONN``).
+
+    Args:
+        limit (int): The new connection limit.
     """
     ...
 
 def get_dbversion() -> str:
-    """
-    Return string representing the version of db-lib.
+    """Return the version of FreeTDS DB-Library as a string.
+
+    This wraps DB-Library's ``dbversion()`` function, e.g. ``"freetds v1.2.5"``.
+
+    Returns:
+        str: The DB-Library version string.
+
+    .. versionadded:: 2.2.0
     """
     ...

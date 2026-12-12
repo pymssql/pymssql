@@ -57,23 +57,87 @@ def row2dict(row: _mssql.DictRow) -> DictRow:
     ...
 
 class output:
+    """An output parameter of a stored procedure.
+
+    Pass an instance in the *parameters* of :meth:`Cursor.callproc` to bind an
+    output parameter. :meth:`Cursor.callproc` returns the parameters with the
+    output values filled in.
+
+    A pymssql extension to the DB-API 2.0.
+
+    Args:
+        param_type (type): The Python type of the parameter, e.g. :class:`int` or
+            :class:`str`. It selects the SQL Server type of the parameter.
+        value: The input value of the parameter, ``None`` by default.
+
+    Example:
+        >>> cursor.callproc('CountPersons', ('John', pymssql.output(int)))
+        ('John', 4)
+    """
+
     @property
-    def type(self) -> type: ...
+    def type(self) -> type:
+        """This is the type of the parameter."""
+        ...
+
     @property
-    def value(self) -> SqlValue: ...
+    def value(self) -> SqlValue:
+        """This is the value of the parameter."""
+        ...
+
     def __init__(self, param_type: builtins.type, value: SqlValue = None) -> None: ...
 
 class Connection(Generic[_Row]):
-    """
-    This class represents an MS-SQL database connection.
+    """A connection to an MS SQL Server database.
+
+    Create instances with :func:`pymssql.connect`, not directly; the constructor
+    is internal.
+
+    A connection is a context manager: leaving the ``with`` block closes it,
+    which rolls back any uncommitted transaction.
+
+    Example:
+        >>> with pymssql.connect(server, user, password, 'tempdb') as conn:
+        ...     with conn.cursor() as cursor:
+        ...         cursor.execute('SELECT 1')
+        ...         cursor.fetchone()
+        (1,)
     """
 
     as_dict: bool
+    """bool: Whether cursors created by this connection return rows as dicts.
+
+    When ``True``, cursors return each row as a dictionary rather than a tuple.
+    :meth:`cursor` uses this value unless its *as_dict* argument is given.
+    Read/write.
+    """
     @property
-    def autocommit_state(self) -> bool: ...
+    def autocommit_state(self) -> bool:
+        """bool: The current state of autocommit on the connection.
+
+        Change it with :meth:`autocommit`.
+        """
+        ...
+
     @property
-    def _conn(self) -> _mssql.MSSQLConnection: ...
+    def _conn(self) -> _mssql.MSSQLConnection:
+        """INTERNAL PROPERTY. Returns the _mssql.MSSQLConnection object, and
+        raise exception if it's set to None. It's easier than adding the
+        necessary checks to every other method.
+
+        :meta private:
+        """
+        ...
+
     arraysize: int
+    """int: The default number of rows :meth:`Cursor.fetchmany` fetches.
+
+    :meth:`cursor` passes it to new cursors unless its *arraysize* argument is
+    given. It defaults to 1, meaning a single row at a time. Read/write.
+
+    Raises:
+        ValueError: The new value is less than 0.
+    """
     def __init__(
         self,
         conn: _mssql.MSSQLConnection,
@@ -83,41 +147,81 @@ class Connection(Generic[_Row]):
     ) -> None: ...
     def __dealloc__(self) -> None: ...
     def autocommit(self, status: bool) -> None:
-        """
-        Turn autocommit ON or OFF.
+        """Turn autocommit mode on or off.
+
+        By default autocommit mode is off, which means every transaction must be
+        committed explicitly if changed data is to be persisted in the database.
+        With autocommit mode on, every single operation commits itself as soon as
+        it succeeds.
+
+        Turning autocommit on rolls back the open transaction, so commit any
+        changes first. Turning it off starts a new transaction.
+
+        A pymssql extension to the DB-API 2.0.
+
+        Args:
+            status (bool): ``True`` to turn autocommit on, ``False`` to turn it
+                off. Nothing happens if the mode is already set.
+
+        Raises:
+            InterfaceError: The connection is closed.
         """
         ...
 
     def __enter__(self) -> Connection[_Row]: ...
     def __exit__(self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None) -> None: ...
     def close(self) -> None:
-        """
-        Close the connection to the database. Implicitly rolls back all
-        uncommitted transactions.
+        """Close the connection to the database.
+
+        Uncommitted transactions are rolled back implicitly. Closing a closed
+        connection does nothing.
         """
         ...
 
     def commit(self) -> None:
-        """
-        Commit transaction which is currently in progress.
+        """Commit the current transaction and start a new one.
+
+        You must call this method to persist your data if you leave autocommit at
+        its default value, ``False``. It does nothing in autocommit mode. See also
+        the :doc:`pymssql examples </pymssql_examples>`.
+
+        Raises:
+            InterfaceError: The connection is closed.
+            OperationalError: The transaction could not be committed.
         """
         ...
 
     @overload
-    def cursor(self, as_dict: None = None, arraysize: int | None = None) -> Cursor[_Row]: ...
+    def cursor(self, as_dict: None = None, arraysize: int | None = None) -> Cursor[_Row]:
+        """Return a new cursor to make queries and fetch results with.
+
+        Args:
+            as_dict (bool): Whether the cursor returns rows as dictionaries. When
+                ``None``, :attr:`as_dict` of the connection is used.
+            arraysize (int): The cursor's :attr:`Cursor.arraysize`. When ``None``
+                or ``0``, :attr:`arraysize` of the connection is used.
+
+        Returns:
+            Cursor: The new cursor.
+        """
+        ...
+
     @overload
     def cursor(self, as_dict: Literal[True], arraysize: int | None = None) -> Cursor[DictRow]: ...
     @overload
-    def cursor(self, as_dict: Literal[False], arraysize: int | None = None) -> Cursor[TupleRow]:
-        """
-        Return cursor object that can be used to make queries and fetch
-        results from the database.
-        """
-        ...
+    def cursor(self, as_dict: Literal[False], arraysize: int | None = None) -> Cursor[TupleRow]: ...
 
     def rollback(self) -> None:
-        """
-        Roll back transaction which is currently in progress.
+        """Roll back the current transaction and start a new one.
+
+        It does nothing in autocommit mode. If the server has already rolled the
+        transaction back, e.g. after an error that aborted the batch, the error
+        about the missing transaction is ignored.
+
+        Raises:
+            InterfaceError: The connection is closed.
+            _mssql.MSSQLException: The rollback failed for another reason.
+            OperationalError: A new transaction could not be started.
         """
         ...
 
@@ -130,28 +234,123 @@ class Connection(Generic[_Row]):
         tablock: bool = False,
         check_constraints: bool = False,
         fire_triggers: bool = False,
-    ) -> None: ...
+    ) -> None:
+        """Insert rows into a table using the Bulk Copy protocol.
+
+        Identity columns keep the values you send (``BCPKEEPIDENTITY``) when they
+        are among the target columns. :class:`str` values for ``nchar``,
+        ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
+        tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
+
+        A pymssql extension to the DB-API 2.0.
+
+        Args:
+            table_name (str): The name of the target table.
+            elements (Iterable[tuple]): The rows to insert.
+            column_ids (list[int]): The IDs of the target columns, one per value in
+                a row; the first column of a table has ID 1. When ``None``, the
+                n-th value goes to the n-th column.
+            batch_size (int): Commit the rows to the target table after every
+                *batch_size* rows.
+            tablock (bool): Set the ``TABLOCK`` hint.
+            check_constraints (bool): Set the ``CHECK_CONSTRAINTS`` hint.
+            fire_triggers (bool): Set the ``FIRE_TRIGGERS`` hint.
+
+        Raises:
+            InterfaceError: The connection is closed.
+            ValueError: A row has more values than *column_ids*.
+            _mssql.MSSQLDatabaseException: The server rejected the data.
+
+        .. versionadded:: 2.2.0
+        """
+        ...
+
 
 class Cursor(Generic[_Row]):
-    """
-    This class represents a database cursor, which is used to issue queries
-    and fetch results from a database connection.
+    """A database cursor, used to send queries and fetch their results.
+
+    This is a cursor in terms of the Python DB-API specification. Create
+    instances with :meth:`Connection.cursor`, not directly.
+
+    A cursor is a context manager: leaving the ``with`` block closes it. It is
+    also an iterator over the rows of the current result set, so you can write
+    ``for row in cursor:`` after :meth:`execute`.
     """
 
     @property
-    def connection(self) -> Connection[TupleRow | DictRow]: ...
+    def connection(self) -> Connection[TupleRow | DictRow]:
+        """Connection: The connection on which the cursor was created.
+
+        A pymssql extension to the DB-API 2.0.
+        """
+        ...
+
     description: tuple[ColumnDescription, ...] | None
     @property
-    def lastrowid(self) -> SqlValue: ...
+    def lastrowid(self) -> SqlValue:
+        """The identity value of the last inserted row.
+
+        ``None`` if the previous operation did not insert a row into a table with
+        an identity column.
+
+        A pymssql extension to the DB-API 2.0.
+        """
+        ...
+
     @property
-    def rowcount(self) -> int: ...
+    def rowcount(self) -> int:
+        """int: The number of rows affected by the last operation.
+
+        For ``SELECT`` statements it is meaningful only after all rows have been
+        fetched. After :meth:`executemany` it is -1 unless *batch_size* is 1.
+        """
+        ...
+
     @property
-    def returnvalue(self) -> int | None: ...
+    def returnvalue(self) -> int | None:
+        """The return status of the stored procedure run by :meth:`callproc`.
+
+        ``None`` before :meth:`callproc` is called.
+
+        A pymssql extension to the DB-API 2.0.
+        """
+        ...
+
     @property
-    def rownumber(self) -> int: ...
+    def rownumber(self) -> int:
+        """int: A row counter that iteration over the cursor increments.
+
+        It is the same counter as :attr:`rowcount`. Each row returned by iterating
+        over the cursor increments it by one. :meth:`fetchone`, :meth:`fetchmany`
+        and :meth:`fetchall` set it to the number of affected rows when they reach
+        the end of the result set. :meth:`execute` sets it to the number of rows
+        affected so far, and :meth:`nextset` sets it to 0.
+
+        A pymssql extension to the DB-API 2.0.
+
+        Note:
+            Despite its name, it is not a reliable 0-based index of the current
+            row in the result set.
+        """
+        ...
+
     @property
-    def _source(self) -> Connection[TupleRow | DictRow]: ...
+    def _source(self) -> Connection[TupleRow | DictRow]:
+        """The connection of the cursor; raises InterfaceError if it is closed.
+
+        :meta private:
+        """
+        ...
+
     arraysize: int
+    """int: The default number of rows :meth:`fetchmany` fetches.
+
+    It defaults to the connection's :attr:`Connection.arraysize`.
+    :meth:`fetchmany` updates it when it is called with *size*. Read/write.
+
+    Raises:
+        ValueError: The new value is less than 0.
+    """
     def __init__(
         self,
         conn: Connection[TupleRow | DictRow],
@@ -159,9 +358,13 @@ class Cursor(Generic[_Row]):
         arraysize: int = 1,
     ) -> None: ...
     def __iter__(self) -> Cursor[_Row]:
-        """
-        Return self to make cursors compatible with Python iteration
-        protocol.
+        """Return the cursor itself, as the iterator protocol requires.
+
+        This and :meth:`__next__` implement the :ref:`Python iterator protocol
+        <python:typeiter>`. You most likely will not call them directly, but by
+        iterating over the cursor.
+
+        A pymssql extension to the DB-API 2.0.
         """
         ...
 
@@ -172,35 +375,191 @@ class Cursor(Generic[_Row]):
         procname: str,
         parameters: Sequence[SqlValue | output] = ...,
     ) -> tuple[SqlValue, ...]:
-        """
-        Call a stored procedure with the given name.
+        """Call a stored procedure.
 
-        :param procname: The name of the procedure to call
-        :type procname: str
-        :keyword parameters: The optional parameters for the procedure
-        :type parameters: sequence
+        Wrap a parameter in :class:`output` to bind it as an output parameter.
+        After the call, :attr:`returnvalue` holds the return status of the
+        procedure, and its first result set, if any, can be fetched as after
+        :meth:`execute`.
+
+        Args:
+            procname (str): The name of the procedure to call.
+            parameters (Sequence): The parameters of the procedure, in order.
+
+        Returns:
+            tuple: The input *parameters*, with the values of output parameters
+            replaced by the values the procedure returned.
+
+        Raises:
+            InterfaceError: The cursor or its connection is closed.
+            DatabaseError: The server reported an error.
         """
         ...
 
     def close(self) -> None:
-        """
-        Closes the cursor. The cursor is unusable from this point.
+        """Close the cursor.
+
+        The cursor is unusable from this point. The connection stays open.
         """
         ...
 
-    def execute(self, operation: str, params: QueryParams = ...) -> None: ...
+    def execute(self, operation: str, params: QueryParams = ...) -> None:
+        """Execute a database operation.
+
+        Parameter placeholders in *operation* are replaced with the given values.
+        Prefer this to building SQL strings yourself, which invites `SQL injection
+        attacks <https://en.wikipedia.org/wiki/SQL_injection>`_. The formatting is
+        similar to Python's :ref:`string interpolation operator
+        <python:old-string-formatting>`, but since formatting and type conversion
+        are handled internally, only the ``%s`` and ``%d`` placeholders are
+        supported. Both are equivalent. Keyed placeholders such as ``%(name)s`` are
+        supported if *params* is a dict.
+
+        If you call ``execute()`` with one argument, the ``%`` sign loses its
+        special meaning, so you can use it as usual in your query, for example
+        with the ``LIKE`` operator. See the :doc:`examples </pymssql_examples>`.
+
+        You must call :meth:`Connection.commit` after ``execute()`` or your data
+        will not be persisted in the database, unless autocommit is on (see
+        :meth:`Connection.autocommit`). This behaviour is required by DB-API; if
+        you don't like it, use the :mod:`_mssql` module instead.
+
+        Args:
+            operation (str): The SQL to execute.
+            params: A single value, a tuple, a dict or ``None``.
+
+        Raises:
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+            ProgrammingError: The server reported a syntax error, an invalid
+                column or object name, an unknown procedure or an identifier that
+                could not be bound.
+            IntegrityError: A ``NULL``, foreign key or unique constraint was
+                violated.
+            OperationalError: The server reported another error.
+            ColumnsWithoutNamesError: The cursor returns rows as dicts and the
+                result has columns without names.
+        """
+        ...
+
     def executemany(
         self,
         operation: str,
         seq_of_parameters: Sequence[QueryParams],
         *,
         batch_size: int = -1,
-    ) -> None: ...
-    def nextset(self) -> int | None: ...
-    def fetchone(self) -> _Row | None: ...
-    def fetchmany(self, size: int | None = None) -> list[_Row]: ...
-    def fetchall(self) -> list[_Row]: ...
-    def __next__(self) -> _Row: ...
+    ) -> None:
+        """Execute a database operation once for each set of parameters.
+
+        The operations are sent in batches of *batch_size* queries joined into one
+        string. A batch is sent earlier if adding the next query would make the
+        string reach :attr:`_mssql.MSSQLConnection.max_query_size` (127 MiB by
+        default).
+
+        If *operation* is a ``SELECT`` query, all results except the result of the
+        last batch are discarded.
+
+        Args:
+            operation (str): The SQL to execute; see :meth:`execute` for the
+                placeholders.
+            seq_of_parameters (Sequence): The parameters for each execution, e.g.
+                a list of tuples. Unless *batch_size* is 1 it must support
+                :func:`len`.
+            batch_size (int): The number of queries sent at a time. ``-1`` (the
+                default) means :attr:`arraysize`. With ``1`` every operation is
+                run by :meth:`execute` and :attr:`rowcount` is the total number of
+                affected rows; otherwise :attr:`rowcount` is -1.
+
+        Raises:
+            InterfaceError: The cursor or its connection is closed.
+            _mssql.MSSQLDatabaseException: The server reported an error and
+                *batch_size* is not 1. With *batch_size* 1 the exceptions of
+                :meth:`execute` are raised.
+        """
+        ...
+
+    def nextset(self) -> int | None:
+        """Skip to the next result set.
+
+        Any remaining rows of the current result set are discarded.
+
+        Returns:
+            ``1`` if another result set is available, ``None`` otherwise.
+
+        Raises:
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+            OperationalError: The server reported an error.
+        """
+        ...
+
+    def fetchone(self) -> _Row | None:
+        """Fetch the next row of the current result set.
+
+        Returns:
+            The row as a tuple, or as a dict if the cursor returns rows as dicts
+            (see :meth:`Connection.cursor`), or ``None`` if no more rows are
+            available.
+
+        Raises:
+            OperationalError: The previous ``execute*()`` call did not produce a
+                result set, or no call was made yet; or the server reported an
+                error.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+        """
+        ...
+
+    def fetchmany(self, size: int | None = None) -> list[_Row]:
+        """Fetch the next rows of the current result set.
+
+        Args:
+            size (int): The number of rows to fetch. When ``None``,
+                :attr:`arraysize` is used. Otherwise :attr:`arraysize` is set to
+                *size*, so the value is kept for later calls.
+
+        Returns:
+            list: Up to *size* rows, as tuples or as dicts if the cursor returns
+            rows as dicts. An empty list if no more rows are available.
+
+        Raises:
+            OperationalError: The previous ``execute*()`` call did not produce a
+                result set, or no call was made yet; or the server reported an
+                error.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+        """
+        ...
+
+    def fetchall(self) -> list[_Row]:
+        """Fetch all remaining rows of the current result set.
+
+        Returns:
+            list: The rows, as tuples or as dicts if the cursor returns rows as
+            dicts. An empty list if no more rows are available.
+
+        Raises:
+            OperationalError: The previous ``execute*()`` call did not produce a
+                result set, or no call was made yet; or the server reported an
+                error.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+        """
+        ...
+
+    def __next__(self) -> _Row:
+        """Return the next row of the current result set.
+
+        It increments :attr:`rownumber`. See :meth:`__iter__`.
+
+        Raises:
+            StopIteration: No more rows are available.
+            OperationalError: The server reported an error.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+        """
+        ...
+
     def setinputsizes(self, sizes: int | None = None) -> None:
         """
         This method does nothing, as permitted by DB-API specification.
@@ -233,7 +592,108 @@ def connect(
     tds_version: str | None = ...,
     use_datetime2: bool = ...,
     arraysize: int = ...,
-) -> Connection[TupleRow]: ...
+) -> Connection[TupleRow]:
+    r"""Open a connection to the database.
+
+    In most cases you will want to pass keyword arguments rather than positional
+    ones.
+
+    Args:
+        server (str): Database host. Ignored when *host* is not empty.
+        user (str): Database user to connect as.
+        password (str): The user's password.
+        database (str): The database to use after connecting. By default SQL Server
+            selects the default database of the login.
+        timeout (int): Query timeout in seconds; ``0`` (the default) means no
+            timeout. It applies to this connection only, see
+            :attr:`_mssql.MSSQLConnection.query_timeout`.
+        login_timeout (int): Timeout for connection and login in seconds, default
+            ``60``. See the warning below.
+        charset (str): Character set with which to connect to the database.
+        as_dict (bool): Whether rows are returned as dictionaries instead of
+            tuples. You can then access columns by 0-based index or by name. See
+            the :doc:`examples </pymssql_examples>`.
+        host (str): Database host and instance to connect to. When it is not
+            empty it is used instead of *server*. Valid examples are:
+
+            * ``r'.\SQLEXPRESS'`` -- SQLEXPRESS instance on the local machine
+              (Windows only)
+            * ``r'(local)\SQLEXPRESS'`` -- same as above (Windows only)
+            * ``'SQLHOST'`` -- default instance at the default port (Windows only)
+            * ``'SQLHOST'`` -- specific instance at a specific port set up in
+              ``freetds.conf`` (Linux/\*nix only)
+            * ``'SQLHOST,1433'`` -- the given TCP port at the given host
+            * ``'SQLHOST:1433'`` -- the same as above
+            * ``'SQLHOST,5000'`` -- if you have set up an instance to listen on
+              port 5000
+            * ``'SQLHOST:5000'`` -- the same as above
+
+            ``'.'`` (the local host) is assumed if neither *host* nor *server* is
+            given.
+        appname (str): The application name to use for the connection.
+        port (str): The TCP port to use to connect to the server.
+        encryption (str): Whether to encrypt the connection; supported for
+            Microsoft servers. Possible values are ``'off'`` (disable encryption),
+            ``'request'`` (encrypt if available) and ``'require'`` (allow only
+            encrypted connections). ``'default'`` selects the FreeTDS default,
+            which is ``'request'`` for TDS 7.1 and later and ``'off'`` otherwise.
+            When ``None``, the FreeTDS configuration (e.g. ``freetds.conf``)
+            applies. The setting applies to this connection only and does not
+            require ``encryption`` in ``freetds.conf``.
+        read_only (bool): Tell the server that only read-only queries will be
+            sent. Supported from SQL Server 2012.
+        conn_properties (str | Iterable[str]): SQL queries to send to the server
+            after the connection is established. For the default value see
+            :class:`_mssql.MSSQLConnection`.
+        autocommit (bool): Whether to use autocommit mode. When ``False`` (the
+            default) a transaction is started right away.
+        tds_version (str): TDS protocol version to use, e.g. ``'7.4'``. When
+            ``None`` (the default), the version configured in FreeTDS is used.
+        use_datetime2 (bool): Whether :class:`datetime.datetime` query
+            parameters are sent with microseconds, as ``DATETIME2`` accepts,
+            instead of milliseconds, as ``DATETIME`` accepts. See
+            :class:`_mssql.datetime2`.
+        arraysize (int): The number of rows that
+            :meth:`Cursor.fetchmany` fetches at a time by default. See
+            :attr:`Connection.arraysize`.
+
+    Returns:
+        Connection: The new connection.
+
+    Raises:
+        OperationalError: The server reported an error while connecting, or the
+            first transaction could not be started.
+        InterfaceError: The driver failed, e.g. DB-Library could not set up the
+            login, or the connection failed and the server gave no error message.
+        ValueError: *encryption* is not one of the supported values.
+
+    Warning:
+        Setting *login_timeout* has a process-wide effect: FreeTDS DB-Library has
+        no per-connection login timeout, so concurrent ``connect()`` calls share
+        the last value set. *timeout* applies to this connection only (since
+        2.4.8).
+
+    .. versionadded:: 2.1.1
+        The ability to connect to Azure.
+
+    .. versionadded:: 2.1.1
+        The *conn_properties* parameter.
+
+    .. versionadded:: 2.1.1
+        The *autocommit* parameter.
+
+    .. versionadded:: 2.1.2
+        The *tds_version* parameter.
+
+    .. versionchanged:: 2.2.0
+        The default value of the *tds_version* parameter was changed to ``None``.
+        In version 2.1.2 its default value was ``'7.1'``.
+
+    .. versionadded:: 2.2.8
+        The *encryption* and *read_only* parameters.
+    """
+    ...
+
 @overload
 def connect(
     server: str,
@@ -276,55 +736,63 @@ def connect(
     tds_version: str | None = ...,
     use_datetime2: bool = ...,
     arraysize: int = ...,
-) -> Connection[DictRow]:
-    """
-    Constructor for creating a connection to the database. Returns a
-    Connection object.
-
-    :param server: database host
-    :param user: database user to connect as
-    :param password: user's password
-    :param database: the database to initially connect to
-    :param timeout: query timeout in seconds, default 0 (no timeout)
-    :param login_timeout: timeout for connection and login in seconds, default 60
-    :param charset: character set with which to connect to the database
-    :keyword as_dict: whether rows should be returned as dictionaries instead of tuples
-    :keyword appname: Set the application name to use for the connection
-    :keyword port: the TCP port to use to connect to the server
-    :keyword conn_properties: SQL queries to send to the server upon connection establishment
-    :keyword autocommit: Whether to use default autocommitting mode or not
-    :keyword tds_version: TDS protocol version to use
-    :keyword use_datetime2: Whether to use datetime.datetime conversion compatible with DATETIME2
-    :keyword arraysize: Number of rows to fetch at a time with .fetchmany(). Default: 1
-    """
-    ...
+) -> Connection[DictRow]: ...
 
 def get_max_connections() -> int:
-    """
-    Get the maximum number of simultaneous connections pymssql will open
-    to the server.
+    """Return the maximum number of simultaneous database connections.
+
+    This is the number of connections DB-Library allows to be open at any given
+    time. FreeTDS sets it to 4096 (``TDS_MAX_CONN``) when it is initialized.
+
+    A pymssql extension to the DB-API 2.0.
+
+    Returns:
+        int: The current limit.
     """
     ...
 
 def set_max_connections(limit: int) -> None:
-    """
-    Set maximum simultaneous connections db-lib will open to the server.
+    """Set the maximum number of simultaneous database connections.
 
-    :param limit: the connection limit
-    :type limit: int
+    This is the number of connections DB-Library allows to be open at any given
+    time. The FreeTDS default is 4096 (``TDS_MAX_CONN``).
+
+    A pymssql extension to the DB-API 2.0.
+
+    Args:
+        limit (int): The new connection limit.
     """
     ...
 
 def get_dbversion() -> str:
-    """
-    Return string representing the version of db-lib.
+    """Return the version of FreeTDS DB-Library as a string.
+
+    This wraps DB-Library's ``dbversion()`` function, e.g. ``"freetds v1.2.5"``.
+    ``get_freetds_version`` is an alias of this function.
+
+    A pymssql extension to the DB-API 2.0.
+
+    Returns:
+        str: The DB-Library version string.
     """
     ...
 
 get_freetds_version = get_dbversion
 
 def version_info() -> str:
-    """
-    Returns string with version information about pymssql, FreeTDS, Python and OS.
+    """Return a string with version information about pymssql, FreeTDS, Python and OS.
+
+    Please include the output of this function when you report bugs.
+
+    A pymssql extension to the DB-API 2.0.
+
+    Example::
+
+        /<path to your python>/python -c "import pymssql; print(pymssql.version_info())"
+
+    Returns:
+        str: Several lines of version information.
+
+    .. versionadded:: 2.2.0
     """
     ...
