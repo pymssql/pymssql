@@ -15,8 +15,6 @@ This is an effort to convert the pymssql low-level C module to Cython.
 # cython: wraparound=False
 # cython: cdivision=True
 
-from threading import Lock
-
 # This library is free software; you can redistribute it and/or
 # modify it under the terms of the GNU Lesser General Public
 # License as published by the Free Software Foundation; either
@@ -87,12 +85,6 @@ _mssql_last_msg_proc[0] = <char>0
 cdef int _row_count = 0
 
 cdef bytes HOSTNAME = socket.gethostname().encode('utf-8')
-
-# List to store the connection objects in
-cdef list connection_object_list = list()
-
-# Lock for thread-safe access to connection_object_list (free-threaded support)
-cdef object connection_list_lock = Lock()
 
 # Store the 32bit int limit values
 cdef int MAX_INT = 2147483647
@@ -258,17 +250,68 @@ cdef void log(char * message, ...):
         fprintf(stderr, "+++ %s\n", message)
 
 
+cdef MSSQLConnection _connection_from_dbproc(DBPROCESS *dbproc, const char *caller):
+    """Return the MSSQLConnection that owns dbproc, or None.
+
+    MSSQLConnection.__init__ stores a borrowed pointer to itself in the
+    DBPROCESS user data after dbopen() succeeds, and close() clears it before
+    dbclose(). Messages raised during dbopen(), after close(), or with no
+    DBPROCESS at all therefore find no connection. Must be called with the GIL.
+    """
+    cdef BYTE *userdata = NULL
+    cdef const char *found
+    # dbgetuserdata(NULL) would report an error through the error handler.
+    if dbproc != NULL:
+        userdata = dbgetuserdata(dbproc)
+    if PYMSSQL_DEBUG == 1:
+        found = "found" if userdata != NULL else "none"
+        fprintf(stderr, "+++ %s: dbproc = %p, userdata = %p, connection: %s\n",
+            caller, <void *>dbproc, <void *>userdata, found)
+    if userdata == NULL:
+        return None
+    return <MSSQLConnection><void *>userdata
+
+
+# Where a handler records the "last message" fields: a connection's own
+# buffers, or the no-connection fallback buffers.
+cdef struct _MsgTarget:
+    char *msgstr
+    char *srv
+    char *proc
+    int *no
+    int *severity
+    int *state
+    int *line
+
+
+cdef void _select_msg_target(MSSQLConnection conn, _MsgTarget *target):
+    """Point target at conn's message buffers, or at the fallback if conn is None."""
+    if conn is not None:
+        target.msgstr = conn.last_msg_str
+        target.srv = conn.last_msg_srv
+        target.proc = conn.last_msg_proc
+        target.no = &conn.last_msg_no
+        target.severity = &conn.last_msg_severity
+        target.state = &conn.last_msg_state
+        target.line = &conn.last_msg_line
+    else:
+        target.msgstr = _mssql_last_msg_str
+        target.srv = _mssql_last_msg_srv
+        target.proc = _mssql_last_msg_proc
+        target.no = &_mssql_last_msg_no
+        target.severity = &_mssql_last_msg_severity
+        target.state = &_mssql_last_msg_state
+        target.line = &_mssql_last_msg_line
+
+
 ###################
 ## Error Handler ##
 ###################
 cdef int err_handler(DBPROCESS *dbproc, int severity, int dberr, int oserr,
         char *dberrstr, char *oserrstr) noexcept with gil:
-    cdef char *mssql_lastmsgstr
-    cdef int *mssql_lastmsgno
-    cdef int *mssql_lastmsgseverity
-    cdef int *mssql_lastmsgstate
+    cdef _MsgTarget target
     cdef int _min_error_severity = min_error_severity
-    cdef object conn = None
+    cdef MSSQLConnection conn = None
     cdef bint dbproc_dead = False
     cdef char mssql_message[PYMSSQL_MSGSIZE]
 
@@ -288,52 +331,41 @@ cdef int err_handler(DBPROCESS *dbproc, int severity, int dberr, int oserr,
         fprintf(stderr, "*** previous max severity = %d\n\n",
             _mssql_last_msg_severity);
 
-    mssql_lastmsgstr = _mssql_last_msg_str
-    mssql_lastmsgno = &_mssql_last_msg_no
-    mssql_lastmsgseverity = &_mssql_last_msg_severity
-    mssql_lastmsgstate = &_mssql_last_msg_state
-
-    # Lock for thread-safe access to connection_object_list
-    with connection_list_lock:
-        for conn in connection_object_list:
-            if dbproc != (<MSSQLConnection>conn).dbproc:
-                continue
-            mssql_lastmsgstr = (<MSSQLConnection>conn).last_msg_str
-            mssql_lastmsgno = &(<MSSQLConnection>conn).last_msg_no
-            mssql_lastmsgseverity = &(<MSSQLConnection>conn).last_msg_severity
-            mssql_lastmsgstate = &(<MSSQLConnection>conn).last_msg_state
-            if DBDEAD(dbproc):
-                dbproc_dead = True
-            break
+    # The connection, if any, is stored in the DBPROCESS user data (see
+    # _connection_from_dbproc); no global lookup or lock is needed.
+    conn = _connection_from_dbproc(dbproc, "err_handler")
+    _select_msg_target(conn, &target)
+    if conn is not None and DBDEAD(dbproc):
+        dbproc_dead = True
 
     if dbproc_dead:
         log("+++ [FIX:1018] err_handler: dbproc is dead; killing conn...\n")
         conn.mark_disconnected()
 
-    if severity > mssql_lastmsgseverity[0]:
-        mssql_lastmsgseverity[0] = severity
-        mssql_lastmsgno[0] = dberr
-        mssql_lastmsgstate[0] = oserr
+    if severity > target.severity[0]:
+        target.severity[0] = severity
+        target.no[0] = dberr
+        target.state[0] = oserr
 
     if oserr != DBNOERR and oserr != 0:
         if severity == EXCOMM:
             snprintf(
                 mssql_message, sizeof(mssql_message),
                 '%sDB-Lib error message %d, severity %d:\n%s\nNet-Lib error during %s (%d)\n',
-                mssql_lastmsgstr, dberr, severity, dberrstr, oserrstr, oserr)
+                target.msgstr, dberr, severity, dberrstr, oserrstr, oserr)
         else:
             snprintf(
                 mssql_message, sizeof(mssql_message),
                 '%sDB-Lib error message %d, severity %d:\n%s\nOperating System error during %s (%d)\n',
-                mssql_lastmsgstr, dberr, severity, dberrstr, oserrstr, oserr)
+                target.msgstr, dberr, severity, dberrstr, oserrstr, oserr)
     else:
         snprintf(
             mssql_message, sizeof(mssql_message),
             '%sDB-Lib error message %d, severity %d:\n%s\n',
-            mssql_lastmsgstr, dberr, severity, dberrstr)
+            target.msgstr, dberr, severity, dberrstr)
 
-    strncpy(mssql_lastmsgstr, mssql_message, PYMSSQL_MSGSIZE)
-    mssql_lastmsgstr[ PYMSSQL_MSGSIZE - 1 ] = b'\0'
+    strncpy(target.msgstr, mssql_message, PYMSSQL_MSGSIZE)
+    target.msgstr[ PYMSSQL_MSGSIZE - 1 ] = b'\0'
 
     return INT_CANCEL
 
@@ -344,13 +376,7 @@ cdef int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
         int severity, char *msgtext, char *srvname, char *procname,
         LINE_T line) noexcept with gil:
 
-    cdef int *mssql_lastmsgno
-    cdef int *mssql_lastmsgseverity
-    cdef int *mssql_lastmsgstate
-    cdef int *mssql_lastmsgline
-    cdef char *mssql_lastmsgstr
-    cdef char *mssql_lastmsgsrv
-    cdef char *mssql_lastmsgproc
+    cdef _MsgTarget target
     cdef int _min_error_severity = min_error_severity
     cdef MSSQLConnection conn = None
 
@@ -363,14 +389,7 @@ cdef int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
         fprintf(stderr, "+++ previous max severity = %d\n\n",
             _mssql_last_msg_severity)
 
-    # Lock for thread-safe access to connection_object_list
-    with connection_list_lock:
-        for cnx in connection_object_list:
-            if (<MSSQLConnection>cnx).dbproc != dbproc:
-                continue
-
-            conn = <MSSQLConnection>cnx
-            break
+    conn = _connection_from_dbproc(dbproc, "msg_handler")
 
     if conn is not None and conn.msghandler is not None:
         conn.msghandler(msgstate, severity, srvname, procname, line, msgtext)
@@ -378,33 +397,18 @@ cdef int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
     if severity < _min_error_severity:
         return INT_CANCEL
 
-    if conn is not None:
-        mssql_lastmsgstr = conn.last_msg_str
-        mssql_lastmsgsrv = conn.last_msg_srv
-        mssql_lastmsgproc = conn.last_msg_proc
-        mssql_lastmsgno = &conn.last_msg_no
-        mssql_lastmsgseverity = &conn.last_msg_severity
-        mssql_lastmsgstate = &conn.last_msg_state
-        mssql_lastmsgline = &conn.last_msg_line
-    else:
-        mssql_lastmsgstr = _mssql_last_msg_str
-        mssql_lastmsgsrv = _mssql_last_msg_srv
-        mssql_lastmsgproc = _mssql_last_msg_proc
-        mssql_lastmsgno = &_mssql_last_msg_no
-        mssql_lastmsgseverity = &_mssql_last_msg_severity
-        mssql_lastmsgstate = &_mssql_last_msg_state
-        mssql_lastmsgline = &_mssql_last_msg_line
+    _select_msg_target(conn, &target)
 
     # Calculate the maximum severity of all messages in a row
     # Fill the remaining fields as this is going to raise the exception
-    if severity > mssql_lastmsgseverity[0]:
-        mssql_lastmsgseverity[0] = severity
-        mssql_lastmsgno[0] = msgno
-        mssql_lastmsgstate[0] = msgstate
-        mssql_lastmsgline[0] = line
-        strncpy(mssql_lastmsgstr, msgtext, PYMSSQL_MSGSIZE)
-        strncpy(mssql_lastmsgsrv, srvname, PYMSSQL_MSGSIZE)
-        strncpy(mssql_lastmsgproc, procname, PYMSSQL_MSGSIZE)
+    if severity > target.severity[0]:
+        target.severity[0] = severity
+        target.no[0] = msgno
+        target.state[0] = msgstate
+        target.line[0] = line
+        strncpy(target.msgstr, msgtext, PYMSSQL_MSGSIZE)
+        strncpy(target.srv, srvname, PYMSSQL_MSGSIZE)
+        strncpy(target.proc, procname, PYMSSQL_MSGSIZE)
 
 
     return 0
@@ -750,10 +754,6 @@ cdef class MSSQLConnection:
         if read_only:
             DBSETLREADONLY(login, 1)
 
-        # Add ourselves to the global connection list
-        with connection_list_lock:
-            connection_object_list.append(self)
-
         # Set the login timeout
         # XXX: Currently this will set it application wide :-(
         dbsetlogintime(login_timeout)
@@ -767,11 +767,14 @@ cdef class MSSQLConnection:
 
         if self.dbproc == NULL:
             log("_mssql.MSSQLConnection.__init__() -> dbopen() returned NULL")
-            with connection_list_lock:
-                if self in connection_object_list:
-                    connection_object_list.remove(self)
             maybe_raise_MSSQLDatabaseException(None)
             raise MSSQLDriverException("Connection to the database failed for an unknown reason.")
+
+        # Let the error and message handlers find this connection. The
+        # pointer is borrowed: this object owns the DBPROCESS, and close()
+        # (also called from __dealloc__) clears it before dbclose().
+        dbsetuserdata(self.dbproc, <BYTE *><void *>self)
+        log("_mssql.MSSQLConnection.__init__() -> attached connection to dbproc user data")
 
         self._connected = 1
 
@@ -880,6 +883,10 @@ cdef class MSSQLConnection:
         # This handles both successful connections and failed connections
         # where dbproc was allocated but _connected was never set to 1
         if self.dbproc != NULL:
+            # Detach first: handlers fired during logout must not reach an
+            # object that may already be in __dealloc__.
+            dbsetuserdata(self.dbproc, NULL)
+            log("_mssql.MSSQLConnection.close() -> detached connection from dbproc user data")
             with nogil:
                 dbclose(self.dbproc)
             self.dbproc = NULL
@@ -892,9 +899,6 @@ cdef class MSSQLConnection:
         # Do NOT set self.dbproc = NULL here - it's handled in close()
         # after dbclose() is called
         self._connected = 0
-        with connection_list_lock:
-            if self in connection_object_list:
-                connection_object_list.remove(self)
 
     cdef object convert_db_value(self, BYTE *data, int dbtype, int length):
         log("_mssql.MSSQLConnection.convert_db_value()")

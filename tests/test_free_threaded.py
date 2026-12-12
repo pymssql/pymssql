@@ -155,7 +155,8 @@ class FreeThreadedTests(unittest.TestCase):
 
     def test_shared_resource_safety(self):
         """Test that shared resources are accessed safely."""
-        # This tests the connection_object_list thread safety
+        # Rapid connect/close from many threads exercises the code that
+        # registers a connection with the DB-Library error/message handlers.
         num_threads = 20
         exceptions = []
 
@@ -215,6 +216,50 @@ class FreeThreadedStressTests(unittest.TestCase):
             thread.join(timeout=60)
 
         self.assertEqual(len(exceptions), 0)
+
+
+@pytest.mark.mssql_server_required
+def test_concurrent_errors_reach_their_own_connection():
+    """Server errors raised concurrently are reported on the connection that caused them.
+
+    Characterization test for handler routing: it passes both before and after
+    the handler lookup moves to DB-Library user data. It runs on every build;
+    with the GIL the threads still overlap while dbsqlok() waits without it.
+    """
+    import re
+
+    from pymssql import _mssql
+
+    num_threads = 8
+    iterations = 25
+    problems = []
+
+    def raise_errors(thread_id):
+        tag = 'conn-%d' % thread_id
+        try:
+            with mssqlconn() as mssql:
+                for _ in range(iterations):
+                    try:
+                        mssql.execute_non_query('RAISERROR(%s, 16, 1)', (tag,))
+                    except _mssql.MSSQLDatabaseException as exc:
+                        text = exc.text.decode('utf-8', 'replace')
+                        tags = set(re.findall(r'conn-\d+', text))
+                        if tags != {tag}:
+                            problems.append((tag, text))
+                    else:
+                        problems.append((tag, 'no exception raised'))
+        except Exception as exc:
+            problems.append((tag, repr(exc)))
+
+    threads = [threading.Thread(target=raise_errors, args=(i,))
+               for i in range(num_threads)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert not any(thread.is_alive() for thread in threads)
+    assert problems == []
 
 
 if __name__ == '__main__':

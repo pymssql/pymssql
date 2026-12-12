@@ -511,6 +511,22 @@ cdef extern from "sqlfront.h":
     #     SUCCEED or FAIL
     RETCODE dbclropt(DBPROCESS *, int, const char *)
 
+    # Store an application pointer in a DBPROCESS. pymssql stores a borrowed
+    # pointer to the owning MSSQLConnection so that the error and message
+    # handlers can find it without a global lookup.
+    #
+    #   Parameters:
+    #     dbproc    the connection; must not be NULL.
+    #     ptr       the pointer to store, or NULL to clear it.
+    void dbsetuserdata(DBPROCESS *, BYTE *)
+
+    # Return the pointer stored with dbsetuserdata(), or NULL if none.
+    #
+    #   Parameters:
+    #     dbproc    the connection; must not be NULL (DB-Library reports an
+    #               error through the error handler for NULL).
+    BYTE *dbgetuserdata(DBPROCESS *)
+
     # Send the SQL command to the server and wait for an answer.
     #
     #   Parameters:
