@@ -151,3 +151,44 @@ def test_datetime_tz(val):
     assert res == f"'{val.year:04}-{val.month:02d}-{val.day:02d}" \
                   f" {val.hour:02d}:{val.minute:02d}:{val.second:02d}" \
                   f".{val.microsecond:06}{val.strftime('%Z')[3:]}'".encode()
+
+
+def _zone(name):
+    zoneinfo = pytest.importorskip('zoneinfo')
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip(f'time zone {name} is not available (install tzdata)')
+
+
+@pytest.mark.parametrize('zone, expected', (
+                         ('Europe/Paris', '+02:00'),        # %Z is 'CEST'
+                         ('America/Sao_Paulo', '-03:00'),   # %Z is '-03'
+                         ('Asia/Kolkata', '+05:30'),        # %Z is 'IST'
+                         ('America/St_Johns', '-02:30'),    # %Z is 'NDT'
+                         ('UTC', ''),
+                         ))
+def test_datetime_zoneinfo(zone, expected):
+    val = datetime.datetime(2024, 6, 15, 13, 45, 1, 123456, tzinfo=_zone(zone))
+    res = quote_simple_value(val)
+    fraction = '123456' if expected else '123'
+    assert res == f"'2024-06-15 13:45:01.{fraction}{expected}'".encode()
+
+
+@pytest.mark.parametrize('offset, expected', (
+                         (datetime.timedelta(hours=-3, minutes=-30), '-03:30'),
+                         (datetime.timedelta(hours=14), '+14:00'),
+                         (datetime.timedelta(minutes=-1), '-00:01'),
+                         ))
+def test_datetime_fixed_offset(offset, expected):
+    val = datetime.datetime(2024, 6, 15, 13, 45, 1,
+                            tzinfo=datetime.timezone(offset))
+    res = quote_simple_value(val)
+    assert res == f"'2024-06-15 13:45:01.000000{expected}'".encode()
+
+
+def test_datetime_offset_with_seconds():
+    tz = datetime.timezone(datetime.timedelta(minutes=9, seconds=21))
+    val = datetime.datetime(2024, 6, 15, 13, 45, 1, tzinfo=tz)
+    with pytest.raises(ValueError):
+        quote_simple_value(val)

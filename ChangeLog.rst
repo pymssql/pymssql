@@ -2,11 +2,17 @@ Recent Changes
 ==============
 
 
-Unreleased
-==========
+Version 2.4.8 - unreleased
+==========================
 
-Bug fixes
----------
+General
+-------
+
+- Fix the UTC offset sent for time zone aware datetimes in query parameters
+  and DATETIMEOFFSET values. The offset was cut out of the zone name, so
+  ``zoneinfo`` zones such as Europe/Paris produced an invalid literal and
+  zones such as America/Sao_Paulo silently lost their offset. Offsets that
+  are not a whole number of minutes now raise ``ValueError``.
 
 - ``MSSQLStoredProcedure.bind()`` and ``Cursor.callproc()`` send the value
   bound to an ``int``, ``bigint``, ``smallint``, ``tinyint``, ``bit``, ``real``

@@ -363,6 +363,25 @@ class TestDateTimeConversion:
                             assert res == 0
                             assert input == proc.parameters['@out']
 
+    def test_datetimeoffset_zoneinfo(self, mssql_conn, subtests):
+        zoneinfo = pytest.importorskip('zoneinfo')
+        with stored_proc(mssql_conn, 'datetimeoffset') as proc_name:
+            for name in ('Europe/Paris', 'America/Sao_Paulo', 'Asia/Kolkata', 'UTC'):
+                try:
+                    tz = zoneinfo.ZoneInfo(name)
+                except zoneinfo.ZoneInfoNotFoundError:
+                    continue
+                input = datetime.datetime(2024, 6, 15, 13, 45, 1, 123456, tzinfo=tz)
+                with subtests.test(datetime=input):
+                    proc = mssql_conn.init_procedure(proc_name)
+                    proc.bind(input, _mssql.SQLDATETIMEOFFSET, '@inp')
+                    proc.bind(None, _mssql.SQLDATETIMEOFFSET, '@out', output=True)
+                    res = proc.execute()
+                    assert res == 0
+                    output = proc.parameters['@out']
+                    assert output == input
+                    assert output.utcoffset() == input.utcoffset()
+
 
 @contextmanager
 def inout_proc(mssqlcon, identifier):

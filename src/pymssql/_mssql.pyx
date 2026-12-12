@@ -1107,9 +1107,9 @@ cdef class MSSQLConnection:
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
             t = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.%f')
-            tz = value.strftime('%Z')
+            tz = _format_utcoffset(value)
             if tz:
-                t = f"{t} {tz[3:]}"
+                t = f"{t} {tz}"
             value = t.encode(self.charset)
             dbtype[0] = SQLCHAR
 
@@ -2153,6 +2153,27 @@ cdef str _quote_decimal(value):
         return s
     return fixed
 
+cdef str _format_utcoffset(value):
+    """
+    Return the UTC offset of a datetime as '+HH:MM' or '-HH:MM', the form
+    SQL Server accepts in DATETIMEOFFSET literals.
+
+    Returns '' for naive values and for a zero offset (SQL Server treats a
+    literal without an offset as +00:00). Raises ValueError for offsets
+    that are not a whole number of minutes, which SQL Server cannot store.
+    """
+    offset = value.utcoffset()
+    if not offset:
+        return ''
+    seconds = int(offset.total_seconds())
+    if seconds % 60 or offset.microseconds:
+        raise ValueError(
+            f'UTC offset {offset} of {value!r} is not a whole number of '
+            'minutes, which SQL Server does not support')
+    sign = '-' if seconds < 0 else '+'
+    hours, minutes = divmod(abs(seconds) // 60, 60)
+    return f'{sign}{hours:02d}:{minutes:02d}'
+
 cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
 
     if value == None:
@@ -2200,7 +2221,7 @@ cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
 
     if isinstance(value, datetime.datetime):
         t = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.')
-        tz = value.strftime('%Z')[3:]
+        tz = _format_utcoffset(value)
         if use_datetime2 or tz or isinstance(value, datetime2):
             t += value.strftime('%f')
         else:
