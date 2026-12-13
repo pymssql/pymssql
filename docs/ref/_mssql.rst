@@ -446,7 +446,9 @@ Functions
                   *value* is sent to the server as the input value of the
                   parameter, pass ``None`` to send NULL. A
                   ``uniqueidentifier`` output parameter is the exception:
-                  FreeTDS can't send its value, so it is always sent as NULL.
+                  its value is sent only if FreeTDS supports
+                  ``DBSETLCHARCONV``, older versions can't send it and NULL is
+                  sent instead.
 
    :param null: Boolean. Signals than NULL must be the value to be bound to the
                 argument of this input parameter.

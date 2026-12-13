@@ -18,6 +18,17 @@ import pytest
 from .helpers import mssqlconn, pymssqlconn
 
 
+def freetds_sends_uuid():
+    """
+    Check if FreeTDS can send uniqueidentifier values to stored procedures.
+
+    Releases supporting DBSETLCHARCONV have also the fix for this. If this
+    option is supported the connection uses UTF-8 whatever charset is passed.
+    """
+    with pymssqlconn(charset='ISO-8859-1') as conn:
+        return conn._conn.charset == 'UTF-8'
+
+
 @contextmanager
 def stored_proc(mssqlcon, dbtype):
 
@@ -250,9 +261,8 @@ class TestFixedTypeConversion(unittest.TestCase):
         self.assertEqual(input, proc.parameters['@otinyint'])
 
     def testUuid(self):
-        if os.environ.get('FREETDS_VERSION') != '0.91':
-            pytest.skip("UNIQUEIDENTIFIER as a SP param doesn't work with FreeTDS >= 0.95")
-        import uuid
+        if os.environ.get('FREETDS_VERSION') != '0.91' and not freetds_sends_uuid():
+            pytest.skip("UNIQUEIDENTIFIER as a SP param doesn't work with this FreeTDS version")
         input = uuid.uuid4()
         proc = self.mssql.init_procedure('pymssqlTestUniqueIdentifier')
         proc.bind(input, _mssql.SQLUUID, '@iuniqueidentifier')
@@ -513,12 +523,26 @@ class TestInputOutputParam:
             assert proc.parameters['@io'] is True
 
     def test_bind_uuid(self, mssql_conn):
-        # FreeTDS >= 0.95 can't send a uniqueidentifier value to a stored
-        # procedure (see testUuid), binding one to an output parameter
+        # Older FreeTDS versions can't send a uniqueidentifier value to a
+        # stored procedure (see testUuid), binding one to an output parameter
         # still sends NULL instead of failing.
+        value = uuid.uuid4()
+        expected = value if freetds_sends_uuid() else None
         with inout_proc(mssql_conn, 'uniqueidentifier') as proc_name:
             proc = mssql_conn.init_procedure(proc_name)
-            proc.bind(uuid.uuid4(), _mssql.SQLUUID, '@io', output=True)
+            proc.bind(value, _mssql.SQLUUID, '@io', output=True)
+            res = proc.execute()
+            assert res == 0
+            assert proc.parameters['@io'] == expected
+
+    @pytest.mark.parametrize('value, null', (
+        (None, False),
+        (uuid.UUID('14cf216a-ce44-42e6-abe0-d9be790c4d4b'), True),
+        ))
+    def test_bind_uuid_null(self, mssql_conn, value, null):
+        with inout_proc(mssql_conn, 'uniqueidentifier') as proc_name:
+            proc = mssql_conn.init_procedure(proc_name)
+            proc.bind(value, _mssql.SQLUUID, '@io', output=True, null=null)
             res = proc.execute()
             assert res == 0
             assert proc.parameters['@io'] is None

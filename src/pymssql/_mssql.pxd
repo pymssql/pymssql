@@ -17,6 +17,7 @@ cdef class MSSQLConnection:
     cdef int _max_query_size
     cdef bool use_datetime2
     cdef bool encode_utf16
+    cdef bool send_uuid_output
     cdef object _input_charset
 
     # class internal variables
