@@ -921,6 +921,7 @@ cdef class MSSQLConnection:
         self._max_query_size = 127*1024*1024
         self.use_datetime2 = False
         self.encode_utf16 = True
+        self.send_uuid_output = False
         self._input_charset = None
         self.last_msg_str = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
         self.last_msg_str[0] = <char>0
@@ -944,6 +945,7 @@ cdef class MSSQLConnection:
 
         self.use_datetime2 = use_datetime2
         self.encode_utf16 = True
+        self.send_uuid_output = False
         self._input_charset = None
 
         if encryption is not None:
@@ -1005,6 +1007,10 @@ cdef class MSSQLConnection:
         # Let FreeTDS convert to the encoding of the columns, if supported
         if DBSETLCHARCONV(login, 1) == SUCCEED:
             self.encode_utf16 = False
+            # There is no way to ask FreeTDS if dbrpcparam() accepts
+            # uniqueidentifier values, but releases supporting this option
+            # have also the fix for it.
+            self.send_uuid_output = True
 
         cdef bytes charset_bytes
         cdef char *_charset
@@ -2298,8 +2304,9 @@ cdef class MSSQLStoredProcedure:
                 procedure has run (declared with the ``output`` suffix in SQL,
                 e.g. ``@aname varchar(10) output``). *value* is sent to the server
                 as the input value of the parameter; pass ``None`` to send NULL.
-                A ``uniqueidentifier`` output parameter is the exception: FreeTDS
-                can't send its value, so it is always sent as NULL.
+                A ``uniqueidentifier`` output parameter is the exception: its
+                value is sent only if FreeTDS supports ``DBSETLCHARCONV``; older
+                versions can't send it and NULL is sent instead.
             null (bool): Send NULL as the value of this input parameter.
             max_length (int): The maximum length of the data returned in this
                 parameter by the stored procedure.
@@ -2359,9 +2366,9 @@ cdef class MSSQLStoredProcedure:
             # Fixed length data type
             if null or (output and data == NULL and dbtype not in (SQLDECIMAL, SQLNUMERIC)):
                 length = 0
-            elif output and dbtype == SQLUUID:
-                # FreeTDS >= 0.95 rejects a uniqueidentifier value in
-                # dbrpcparam(), keep sending NULL
+            elif output and dbtype == SQLUUID and not self.conn.send_uuid_output:
+                # FreeTDS since 0.95 and without the fix rejects a
+                # uniqueidentifier value in dbrpcparam(), keep sending NULL
                 length = 0
             max_length = -1
 

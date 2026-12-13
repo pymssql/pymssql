@@ -34,8 +34,10 @@ General
 - ``MSSQLStoredProcedure.bind()`` and ``Cursor.callproc()`` send the value
   bound to an ``int``, ``bigint``, ``smallint``, ``tinyint``, ``bit``, ``real``
   or ``float`` output parameter instead of NULL, as they already did for
-  ``varchar`` and ``decimal`` (fixes #597). Bind ``None`` to send NULL; a
-  ``uniqueidentifier`` output parameter is still always sent as NULL.
+  ``varchar`` and ``decimal`` (fixes #597). Bind ``None`` to send NULL. The
+  value of a ``uniqueidentifier`` output parameter is sent only if FreeTDS
+  supports ``DBSETLCHARCONV``, older versions can't send it and NULL is still
+  sent.
 
   Compatibility note: code that bound a placeholder such as ``0`` to an
   output parameter used to send NULL and now sends that value, so a procedure

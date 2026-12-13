@@ -764,8 +764,9 @@ class MSSQLStoredProcedure:
                 procedure has run (declared with the ``output`` suffix in SQL,
                 e.g. ``@aname varchar(10) output``). *value* is sent to the server
                 as the input value of the parameter; pass ``None`` to send NULL.
-                A ``uniqueidentifier`` output parameter is the exception: FreeTDS
-                can't send its value, so it is always sent as NULL.
+                A ``uniqueidentifier`` output parameter is the exception: its
+                value is sent only if FreeTDS supports ``DBSETLCHARCONV``; older
+                versions can't send it and NULL is sent instead.
             null (bool): Send NULL as the value of this input parameter.
             max_length (int): The maximum length of the data returned in this
                 parameter by the stored procedure.
