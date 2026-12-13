@@ -43,6 +43,8 @@ For testing the following is required:
   to run the tests.
 * `pytest-timeout <https://pypi.org/project/pytest-timeout/>`_ -
   for limiting long running tests.
+* `pytest-xdist <https://pypi.org/project/pytest-xdist/>`_ -
+  for running the tests in parallel.
 * `psutil <https://pypi.org/project/psutil/>`_ -
   for memory monitoring.
 * `gevent <https://pypi.org/project/gevent/>`_
@@ -166,13 +168,20 @@ for supported options.
 Testing
 _______
 
+Each test run creates its own database, named ``pymssql_test_<worker>_<hex>``,
+and drops it at the end. ``<worker>`` is ``main`` for a normal run and ``gw0``,
+``gw1``, ... for the workers of a parallel run. This needs ``CREATE DATABASE``
+permission on the server; at startup a run also drops ``pymssql_test_*``
+databases older than 24 hours, left by runs that were killed.
+
 .. danger::
 
-  ALL DATA IN TESTING DBS WILL BE DELETED !!!!
+  Without ``CREATE DATABASE`` permission the tests run in the database configured
+  in ``tests.cfg`` instead, and ALL OBJECTS IN THAT DATABASE WILL BE DELETED !!!!
 
-You will need to install two additional packages for testing::
+You will need to install the packages for testing::
 
-  easy_install pytest SQLAlchemy
+  pip install -r dev/requirements-test.txt
 
 You should build the package with::
 
@@ -187,10 +196,14 @@ connection information for your environment::
 To run the tests::
 
   cd tests # optional
-  py.test
+  pytest
 
 Which will go through and run all the tests with the settings from the ``DEFAULT``
 section of ``tests.cfg``.
+
+To run the tests in parallel, one database per worker::
+
+  pytest -n auto
 
 To run with a different ``tests.cfg`` section::
 

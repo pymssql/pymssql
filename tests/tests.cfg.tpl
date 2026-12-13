@@ -4,6 +4,10 @@
 # Ideally, the test DB server would be a non-default instance which allows full
 # tests of the instance and port parameters.
 
+# The tests run in their own database, pymssql_test_<worker>_<hex>, created at
+# the start of each run and dropped at the end. `database` is used only to check
+# that the server is reachable, and as a fallback when the login has no
+# CREATE DATABASE permission: then the tests run in it and drop all its objects.
 
 [DEFAULT]
 server = sqlserver
