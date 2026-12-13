@@ -10,13 +10,18 @@ from .helpers import config
 
 @pytest.mark.mssql_server_required
 @pytest.mark.parametrize("db", [
-    config.database,
+    # The configured database is read at run time: with per-session test databases
+    # its name differs between xdist workers, and xdist requires the same test ids
+    # on every worker.
+    pytest.param(None, id="configured"),
     'master',
     'tempdb',
     'msdb',
     'model',
 ])
 def test_connect_cur_db_name(db):
+    if db is None:
+        db = config.database
     conn = _mssql.connect(
         server = config.server,
         port = config.port,

@@ -21,6 +21,11 @@ except ImportError:
 @pytest.mark.mssql_server_required
 class GreenletTests(unittest.TestCase):
 
+    def tearDown(self):
+        # The wait callback is process-wide. Left set, test_timeout's callback
+        # makes every later query that waits more than 3 seconds fail.
+        pymssql.set_wait_callback(None)
+
     def greenlet_run_pymssql_execute(self, num):
         with pymssqlconn() as conn:
             cur = conn.cursor()

@@ -289,7 +289,7 @@ class TestDateTimeConversion:
                 datetime.date(2009, 8, 27),
                 datetime.date(9999, 12, 31), # max supported
                 ):
-                with subtests.test(date=input):
+                with subtests.test(date=repr(input)):
                     proc = mssql_conn.init_procedure(proc_name)
                     proc.bind(input, _mssql.SQLDATE, '@inp')
                     proc.bind(None, _mssql.SQLDATE, '@out', output=True)
@@ -304,7 +304,7 @@ class TestDateTimeConversion:
                 datetime.time(23, 59, 59, 0),
                 datetime.time(23, 59, 59, 999999), # max supported
                 ):
-                with subtests.test(time=input):
+                with subtests.test(time=repr(input)):
                     proc = mssql_conn.init_procedure(proc_name)
                     proc.bind(input, _mssql.SQLTIME, '@inp')
                     proc.bind(None, _mssql.SQLTIME, '@out', output=True)
@@ -320,7 +320,7 @@ class TestDateTimeConversion:
                 datetime.datetime(2009, 8, 27, 23, 59, 59, 997000),
                 datetime.datetime(9999, 12, 31, 23, 59, 59, 997000), # max supported
                 ):
-                with subtests.test(datetime=input):
+                with subtests.test(datetime=repr(input)):
                     proc = mssql_conn.init_procedure(proc_name)
                     proc.bind(input, _mssql.SQLDATETIME, '@inp')
                     proc.bind(None, _mssql.SQLDATETIME, '@out', output=True)
@@ -338,7 +338,7 @@ class TestDateTimeConversion:
                 datetime.datetime(2009, 8, 27, 23, 59, 59, 999999),
                 datetime.datetime(9999, 12, 31, 23, 59, 59, 999999), # max supported
                 ):
-                with subtests.test(datetime=input):
+                with subtests.test(datetime=repr(input)):
                     proc = mssql_conn.init_procedure(proc_name)
                     proc.bind(input, _mssql.SQLDATETIME2, '@inp')
                     proc.bind(None, _mssql.SQLDATETIME2, '@out', output=True)
@@ -355,7 +355,7 @@ class TestDateTimeConversion:
                         datetime.datetime(10, 1, 2, tzinfo=tz), # min supported
                         datetime.datetime(2999, 12, 31, 23, 59, 59, 999999, tzinfo=tz), # max supported
                         ):
-                        with subtests.test(datetime=input):
+                        with subtests.test(datetime=repr(input)):
                             proc = mssql_conn.init_procedure(proc_name)
                             proc.bind(input, _mssql.SQLDATETIMEOFFSET, '@inp')
                             proc.bind(None, _mssql.SQLDATETIMEOFFSET, '@out', output=True)
@@ -372,7 +372,7 @@ class TestDateTimeConversion:
                 except zoneinfo.ZoneInfoNotFoundError:
                     continue
                 input = datetime.datetime(2024, 6, 15, 13, 45, 1, 123456, tzinfo=tz)
-                with subtests.test(datetime=input):
+                with subtests.test(datetime=repr(input)):
                     proc = mssql_conn.init_procedure(proc_name)
                     proc.bind(input, _mssql.SQLDATETIMEOFFSET, '@inp')
                     proc.bind(None, _mssql.SQLDATETIMEOFFSET, '@out', output=True)
