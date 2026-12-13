@@ -149,7 +149,11 @@ class TestFailedConnection(unittest.TestCase):
     def test_repeated_failed_connections(self):
         # This is a test for https://github.com/pymssql/pymssql/issues/145
         # (Repeated failed connections result in error string getting longer
-        # and longer)
+        # and longer): the error handler appends each entry to the message
+        # buffer, and the buffer was not cleared between connects, so every
+        # message began with the previous one. Consecutive messages may
+        # differ (the login may be retried, the server may close or reset the
+        # connection), but none may begin with the previous one and add more.
         #
         # A local listener that hangs up makes each connect fail at once on
         # every platform (a closed port is slow on Windows), without network
@@ -171,7 +175,9 @@ class TestFailedConnection(unittest.TestCase):
                               i, exc_number, len(exc_message))
 
                     if last_exc_message:
-                        self.assertEqual(exc_message, last_exc_message)
+                        assert not (exc_message.startswith(last_exc_message)
+                                    and exc_message != last_exc_message), (
+                            "error message begins with the previous failure's")
 
                     last_exc_message = exc_message
                 else:

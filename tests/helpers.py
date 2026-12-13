@@ -84,15 +84,36 @@ class DroppingServer:
             self.accepted += 1
             try:
                 client.settimeout(5)
-                client.recv(8192)
+                _read_tds_packet(client)
             except OSError:
                 pass
             finally:
+                # The whole packet has been read, so closing sends FIN, not RST:
+                # the client always sees EOF (20017), never "connection reset".
                 try:
                     client.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
                 client.close()
+
+
+def _read_exactly(sock, size):
+    data = b""
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+
+def _read_tds_packet(sock):
+    """Read one TDS packet: an 8-byte header whose bytes 2-3 hold the length."""
+    header = _read_exactly(sock, 8)
+    if len(header) < 8:
+        return header
+    length = int.from_bytes(header[2:4], "big")
+    return header + _read_exactly(sock, max(length - 8, 0))
 
 
 
