@@ -1,0 +1,5 @@
+pytest
+pytest-subtests
+pytest-timeout
+pytest-xdist
+sqlalchemy

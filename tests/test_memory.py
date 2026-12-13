@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 
 import gc
-import sys
-import psutil
 import pymssql
 import pytest
 
 from .helpers import DroppingServer
+
+# Optional test dependency: CI installs it only where a binary wheel exists.
+psutil = pytest.importorskip("psutil")
 
 
 @pytest.mark.xfail(reason="Memory test is not stable")

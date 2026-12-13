@@ -61,9 +61,12 @@ documentation = "http://pymssql.readthedocs.io"
 
 [tool.cibuildwheel]
 build-verbosity = 1
-before-test = "pip install -r dev/requirements-test.txt"
+before-test = [
+            "pip install -r dev/requirements-test-core.txt",
+            "python dev/install_optional_test_deps.py",
+            ]
 test-requires = "pytest"
-test-command = "pytest -n auto {project}/tests"
+test-command = "pytest -n auto --durations=15 {project}/tests"
 container-engine = { name = "docker", create-args = ["--network", "host"] }
 
 [tool.cibuildwheel.linux]

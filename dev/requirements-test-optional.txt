@@ -1,0 +1,5 @@
+# Optional test dependencies. Tests that need them skip when they are missing.
+# CI installs these only from binary wheels (dev/install_optional_test_deps.py),
+# so an interpreter without a wheel skips them instead of compiling from source.
+gevent ; python_version>="3.9"
+psutil<7.2.3
