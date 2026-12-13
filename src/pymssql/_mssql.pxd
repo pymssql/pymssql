@@ -16,6 +16,8 @@ cdef class MSSQLConnection:
     cdef char *_charset
     cdef int _max_query_size
     cdef bool use_datetime2
+    cdef bool encode_utf16
+    cdef object _input_charset
 
     # class internal variables
     cdef DBPROCESS *dbproc
@@ -43,7 +45,8 @@ cdef class MSSQLConnection:
     cpdef execute_row(self, query, params=?)
     cpdef execute_scalar(self, query, params=?)
     cdef fetch_next_row(self, int, int)
-    cdef format_and_run_query(self, query_string, params=?)
+    cdef input_to_client(self, value)
+    cdef format_and_run_query(self, query_string, params=?, bint encoded=?)
     cdef format_sql_command(self, format, params=?)
     cdef get_result(self)
     cdef get_row(self, int, int)

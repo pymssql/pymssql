@@ -710,6 +710,8 @@ cdef class MSSQLConnection:
         self._charset[0] = <char>0
         self._max_query_size = 127*1024*1024
         self.use_datetime2 = False
+        self.encode_utf16 = True
+        self._input_charset = None
         self.last_msg_str = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
         self.last_msg_str[0] = <char>0
         self.last_msg_srv = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
@@ -731,6 +733,8 @@ cdef class MSSQLConnection:
         cdef bytes encryption_bytes
 
         self.use_datetime2 = use_datetime2
+        self.encode_utf16 = True
+        self._input_charset = None
 
         if encryption is not None:
             if encryption not in TDS_ENCRYPTION_OPTIONS:
@@ -788,10 +792,21 @@ cdef class MSSQLConnection:
                 dbloginfree(login)
                 raise MSSQLDriverException("DBSETLENCRYPTION() failed")
 
+        # Let FreeTDS convert to the encoding of the columns, if supported
+        if DBSETLCHARCONV(login, 1) == SUCCEED:
+            self.encode_utf16 = False
+
         cdef bytes charset_bytes
         cdef char *_charset
         # Set the character set name
         if charset:
+            if not self.encode_utf16:
+                # FreeTDS can convert only what the client character set can
+                # represent, so always use UTF-8. The requested one is still
+                # used to decode bytes passed by the application.
+                if charset.upper() != 'UTF-8':
+                    self._input_charset = charset
+                charset = 'UTF-8'
             charset_bytes = charset.encode('utf-8')
             _charset = charset_bytes
             strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
@@ -1253,6 +1268,8 @@ cdef class MSSQLConnection:
 
             if strlen(self._charset) > 0 and type(value) is unicode:
                 value = value.encode(self.charset)
+            else:
+                value = self.input_to_client(value)
 
             strValue = <char *>PyMem_Malloc(len(value) + 1)
             tmp = value
@@ -1453,10 +1470,20 @@ cdef class MSSQLConnection:
         finally:
             log("_mssql.MSSQLConnection.fetch_next_row() END")
 
-    cdef format_and_run_query(self, query_string, params=NoParams):
+    cdef input_to_client(self, value):
+        """
+        Convert bytes passed by the application to the character set used to
+        exchange data with FreeTDS. Other types are returned unchanged.
+        """
+        if self._input_charset is not None and isinstance(value, (bytes, bytearray)):
+            return value.decode(self._input_charset).encode(self.charset)
+        return value
+
+    cdef format_and_run_query(self, query_string, params=NoParams, bint encoded=False):
         """
         This is a helper function, which does most of the work needed by any
         execute_*() function. It returns NULL on error, None on success.
+        If encoded is true query_string is already in the client character set.
         """
         cdef RETCODE rtc
 
@@ -1469,6 +1496,9 @@ cdef class MSSQLConnection:
         try:
             # Cancel any pending results
             self.cancel()
+
+            if not encoded:
+                query_string = self.input_to_client(query_string)
 
             if params is not NoParams:
                 query_string = self.format_sql_command(query_string, params)
@@ -1503,6 +1533,8 @@ cdef class MSSQLConnection:
         cdef char *query_string_cstr
         log("_mssql.MSSQLConnection.executemany()")
 
+        query_string = self.input_to_client(query_string)
+
         sqls_size, sqls = 0, []
         for n, params in enumerate(seq_of_parameters, start=1):
             sql = self.format_sql_command(query_string, params)
@@ -1522,14 +1554,14 @@ cdef class MSSQLConnection:
                 query_string_bytes = b";".join(sqls)
                 sqls_size, sqls = len(sql) + 1, [ sql ]
 
-            self.format_and_run_query(query_string_bytes)
+            self.format_and_run_query(query_string_bytes, NoParams, True)
             self.get_result()
 
         if sqls:
             if PYMSSQL_DEBUG == 1:
                 print(f"\n_mssql.MSSQLConnection.executemany(3) {n=} {batch_size=} {sqls_size=} {len(sqls)=}")
             query_string_bytes = b";".join(sqls)
-            self.format_and_run_query(query_string_bytes)
+            self.format_and_run_query(query_string_bytes, NoParams, True)
             self.get_result()
 
     def get_header(self):
@@ -1736,7 +1768,7 @@ cdef class MSSQLConnection:
 
         log("_mssql.MSSQLBCPContext.bcp_init()")
 
-        table_name_bytes = ensure_bytes(table_name, self.charset)
+        table_name_bytes = ensure_bytes(self.input_to_client(table_name), self.charset)
         table_name_cstr = table_name_bytes
 
         with nogil:
@@ -1841,7 +1873,8 @@ cdef class MSSQLConnection:
                     else:
                         db_type = py2db_type(type(col_value), col_value)
                         bind_value = col_value
-                        if (unicode_column_ids is not None
+                        if (self.encode_utf16
+                                and unicode_column_ids is not None
                                 and column_id in unicode_column_ids
                                 and isinstance(col_value, unicode)):
                             log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)

@@ -825,6 +825,19 @@ cdef extern from "sqlfront.h":
     RETCODE DBSETLREADONLY(LOGINREC *login, int x)
 
 
+cdef extern from *:
+    """
+    /*
+     * Not defined by older FreeTDS headers. Define it anyway as the library
+     * used at runtime could be newer, if not supported it returns FAIL.
+     */
+    #ifndef DBSETLCHARCONV
+    #  define DBSETCHARCONV 1007
+    #  define DBSETLCHARCONV(x, y) dbsetlbool((x), (y), DBSETCHARCONV)
+    #endif
+    """
+    RETCODE DBSETLCHARCONV(LOGINREC *login, int enable)
+
 cdef extern from "syberror.h":
 
     # severity levels from syberror.h

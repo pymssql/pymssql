@@ -191,7 +191,9 @@ Functions
 
 .. attribute:: MSSQLConnection.charset
 
-   Character set name that was passed to _mssql.connect().
+   Character set name in use to exchange data with FreeTDS. This is the one
+   passed to _mssql.connect() or ``UTF-8`` if FreeTDS is able to convert data
+   to the encoding of the columns.
 
 .. attribute:: MSSQLConnection.identity
 

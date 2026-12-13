@@ -314,7 +314,7 @@ cdef class Connection:
         cdef str columns_view = "sys.columns"
 
         if isinstance(lookup_name, bytes):
-            lookup_name = lookup_name.decode(conn.charset or 'utf-8')
+            lookup_name = lookup_name.decode(conn._input_charset or conn.charset or 'utf-8')
         # sys.columns only covers the current database, and OBJECT_ID('#t') is
         # NULL outside tempdb, so temp tables must be looked up in tempdb.
         # Also handle [#t], tempdb..#t, and bytes names.

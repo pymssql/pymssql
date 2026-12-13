@@ -53,6 +53,17 @@ General
   ``MSSQLDriverException`` instead of being silently truncated. Any non-zero
   integer bound to a ``bit`` is sent as 1 (``256`` used to be sent as 0).
 
+- Let FreeTDS convert character data if it supports ``DBSETLCHARCONV``.
+  bulk_copy() now converts strings to the encoding of ``char``, ``varchar``
+  and ``text`` columns instead of storing them encoded in the connection
+  charset. It fails if the column cannot represent them.
+
+- If FreeTDS does the conversion the connection always uses UTF-8 to exchange
+  data with it, so strings are not limited by the ``charset`` parameter. It is
+  still used to decode queries, table names and stored procedure parameters
+  passed as bytes. ``_mssql.MSSQLConnection.charset`` returns ``UTF-8`` and
+  the text of the server messages is encoded in UTF-8.
+
 
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 =============================================
