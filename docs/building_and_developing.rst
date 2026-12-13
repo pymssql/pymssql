@@ -24,7 +24,7 @@ To build ``pymssql`` you should have:
 * `GNU gperf <https://www.gnu.org/software/gperf/>`_ -
   a perfect hash function generator, needed for FreeTDS.
   On Windows prebuild version is available from
-  `Chocolatey <https://chocolatey.org/packages/gperf>`_.
+  `Chocolatey <https://chocolatey.org/packages/gperf>`__.
 * `win-iconv <https://github.com/win-iconv/win-iconv>`_
   (Windows only) - developing ``pymssql`` on Windows also requires this library
   to build FreeTDS.
@@ -32,7 +32,7 @@ To build ``pymssql`` you should have:
   FreeTDS is built with SSL support.
   Please research your OS usual software distribution channels.
   On Windows one easy way is to get prebuild libraries from
-  `Chocolatey <https://chocolatey.org/packages/openssl>`_.
+  `Chocolatey <https://chocolatey.org/packages/openssl>`__.
 
 For testing the following is required:
 

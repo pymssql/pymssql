@@ -20,6 +20,9 @@ from setuptools_scm import get_version
 # add these directories to sys.path here. If the directory is relative to the
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #sys.path.insert(0, os.path.abspath('.'))
+DOCS_DIR = os.path.dirname(os.path.abspath(__file__))
+SRC_DIR = os.path.join(os.path.dirname(DOCS_DIR), 'src')
+sys.path.insert(0, SRC_DIR)
 
 def extract_version():
     version = get_version(root='..', relative_to=__file__)
@@ -34,12 +37,31 @@ def extract_version():
 # extensions coming with Sphinx (named 'sphinx.ext.*') or your custom
 # ones.
 extensions = [
+    'sphinx.ext.autodoc',
     'sphinx.ext.intersphinx',
+    'sphinx.ext.napoleon',
     'sphinx.ext.todo',
+    'cython_sphinx_plugin',
     'sphinx_rtd_theme',
     'sphinx_copybutton',
     'sphinx_toggleprompt',
     ]
+
+# -- API reference from docstrings -----------------------------------------------
+
+# Google-style docstrings only.
+napoleon_google_docstring = True
+napoleon_numpy_docstring = False
+
+# cython-sphinx-plugin reads the .pyx/.pxd sources; nothing is imported for them.
+cython_source_roots = [SRC_DIR]
+# Document the extension modules under the names users import.
+cython_module_aliases = {
+    'pymssql._pymssql': 'pymssql',
+    'pymssql._mssql': '_mssql',
+}
+# autodoc imports pymssql.exceptions, whose package imports the extensions.
+autodoc_mock_imports = ['pymssql._pymssql', 'pymssql._mssql']
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ['_templates']
@@ -127,7 +149,6 @@ on_rtd = os.environ.get('READTHEDOCS', None) == 'True'
 if not on_rtd:  # only import and set the theme if we're building docs locally
     import sphinx_rtd_theme
     html_theme = 'sphinx_rtd_theme'
-    html_theme_path = [sphinx_rtd_theme.get_html_theme_path()]
     html_context = {
         'display_github': True,
         'github_user': 'pymssql',

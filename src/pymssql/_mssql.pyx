@@ -37,7 +37,10 @@ cdef int PYMSSQL_DEBUG_ERRORS = 0
 cdef enum: PYMSSQL_CHARSETBUFSIZE = 100
 cdef enum: PYMSSQL_MSGSIZE = (1024 * 8)
 
+#: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are tuples.
 ROW_FORMAT_TUPLE = 1
+#: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are dicts keyed
+#: by both the 0-based column index and the column name.
 ROW_FORMAT_DICT = 2
 
 cdef int _ROW_FORMAT_TUPLE = ROW_FORMAT_TUPLE
