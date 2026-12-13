@@ -53,6 +53,24 @@ General
   ``MSSQLDriverException`` instead of being silently truncated. Any non-zero
   integer bound to a ``bit`` is sent as 1 (``256`` used to be sent as 0).
 
+Documentation
+-------------
+
+- The API reference (``docs/ref/pymssql.rst``, ``docs/ref/_mssql.rst``) is now
+  generated from Google-style docstrings in the ``.pyx`` sources by
+  cython-sphinx-plugin and ``sphinx.ext.napoleon``. ``help()``, the ``.pyi`` stubs
+  and the web pages now show the same text; a test keeps the stubs in sync.
+
+- Building the docs requires Sphinx >= 9.0.4, cython-sphinx-plugin >= 1.6.2 and
+  sphinx_rtd_theme >= 3.1.0 (Python >= 3.11).
+
+- Corrected reference facts: the default maximum number of connections is 4096,
+  not 25; the keyword argument of ``MSSQLStoredProcedure.bind()`` is
+  ``param_name``, not ``name``; TDS version 7.4 is supported; ``Connection`` is
+  created by ``pymssql.connect()``, and its documented constructor signature was
+  wrong; there is no ``StandardError`` exception, ``Warning`` and ``Error`` derive
+  from ``Exception``.
+
 
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
 =============================================
