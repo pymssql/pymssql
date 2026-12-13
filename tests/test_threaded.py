@@ -3,7 +3,7 @@
 Test usage in threads.
 """
 
-import sys
+import logging
 import threading
 import time
 import unittest
@@ -13,6 +13,8 @@ import pytest
 from pymssql._mssql import MSSQLDatabaseException
 
 from .helpers import mssqlconn, StoredProc
+
+log = logging.getLogger(__name__)
 
 
 error_sproc = StoredProc(
@@ -62,27 +64,17 @@ class _SprocTestingErrorThread(_TestingThread):
 class ThreadedTests(unittest.TestCase):
     def run_threads(self, num, thread_class):
         threads = [thread_class() for _ in range(num)]
+        started = time.monotonic()
         for thread in threads:
             thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+        assert not any(thread.is_alive() for thread in threads)
+        log.debug("%d %s threads finished in %.1f s", num, thread_class.__name__,
+                  time.monotonic() - started)
 
-        results = []
-        exceptions = []
-
-        while len(threads) > 0:
-            sys.stdout.write(".")
-            sys.stdout.flush()
-            for thread in threads:
-                if not thread.is_alive():
-                    threads.remove(thread)
-                if thread.results:
-                    results.append(thread.results)
-                if thread.exc:
-                    exceptions.append(thread.exc)
-            time.sleep(5)
-
-        sys.stdout.write(" ")
-        sys.stdout.flush()
-
+        results = [thread.results for thread in threads if thread.results]
+        exceptions = [thread.exc for thread in threads if thread.exc]
         return results, exceptions
 
     @pytest.mark.slow

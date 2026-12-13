@@ -4,12 +4,23 @@ Some async tests with gevent.
 """
 
 import datetime
+import logging
 import unittest
 
 import pytest
 
 import pymssql
 from .helpers import mssqlconn, pymssqlconn
+
+log = logging.getLogger(__name__)
+
+# Each greenlet runs a query that waits WAITFOR_SECONDS on the server; the
+# greenlets are spawned SPAWN_INTERVAL apart. Run concurrently they finish in
+# about WAITFOR_SECONDS + 4 * SPAWN_INTERVAL, run one after another in
+# 5 * WAITFOR_SECONDS, so the tests require less than 3 * WAITFOR_SECONDS.
+WAITFOR_SECONDS = 2
+SPAWN_INTERVAL = 0.2
+WAITFOR_DELAY = "WAITFOR DELAY '00:00:%02d'" % WAITFOR_SECONDS
 
 gevent = pytest.importorskip("gevent")
 try:
@@ -23,16 +34,16 @@ class GreenletTests(unittest.TestCase):
 
     def tearDown(self):
         # The wait callback is process-wide. Left set, test_timeout's callback
-        # makes every later query that waits more than 3 seconds fail.
+        # makes every later query that waits more than 1 second fail.
         pymssql.set_wait_callback(None)
 
     def greenlet_run_pymssql_execute(self, num):
         with pymssqlconn() as conn:
             cur = conn.cursor()
             cur.execute("""
-            WAITFOR DELAY '00:00:05'  -- sleep for 5 seconds
+            %s
             SELECT CURRENT_TIMESTAMP
-            """)
+            """ % WAITFOR_DELAY)
             row = cur.fetchone()
             print("greenlet_run_pymssql_execute: num = %r; row = %r" % (num, row))
 
@@ -62,9 +73,9 @@ class GreenletTests(unittest.TestCase):
     def greenlet_run_mssql_execute(self, num):
         conn = mssqlconn()
         conn.execute_query("""
-        WAITFOR DELAY '00:00:05'  -- sleep for 5 seconds
+        %s
         SELECT CURRENT_TIMESTAMP
-        """)
+        """ % WAITFOR_DELAY)
         for row in conn:
             print("greenlet_run_mssql_execute: num = %r; row = %r" % (num, row))
             pass
@@ -76,7 +87,7 @@ class GreenletTests(unittest.TestCase):
         dt1 = datetime.datetime.now()
 
         for i in range(5):
-            gevent.sleep(1)
+            gevent.sleep(SPAWN_INTERVAL)
             greenlets.append(gevent.spawn(greenlet_task, i))
 
         gevent.joinall(greenlets)
@@ -95,9 +106,10 @@ class GreenletTests(unittest.TestCase):
         elapsed_time = self._run_all_greenlets(
             self.greenlet_run_pymssql_execute)
 
+        log.debug("concurrent greenlets took %s", elapsed_time)
         self.assertTrue(
-            elapsed_time < datetime.timedelta(seconds=20),
-            'elapsed_time < 20 seconds')
+            elapsed_time < datetime.timedelta(seconds=3 * WAITFOR_SECONDS),
+            'elapsed_time < 3 * WAITFOR_SECONDS')
 
     @pytest.mark.slow
     def test_gevent_socket_pymssql_callproc_wait_read_concurrency(self):
@@ -114,18 +126,19 @@ class GreenletTests(unittest.TestCase):
             CREATE PROCEDURE %s AS
             BEGIN
                 SET NOCOUNT ON
-                WAITFOR DELAY '00:00:05'  -- sleep for 5 seconds
+                %s
                 SELECT CURRENT_TIMESTAMP
             END
-            """ % (proc_name,))
+            """ % (proc_name, WAITFOR_DELAY))
             conn.commit()
 
         elapsed_time = self._run_all_greenlets(
             self.greenlet_run_pymssql_callproc)
 
+        log.debug("concurrent greenlets took %s", elapsed_time)
         self.assertTrue(
-            elapsed_time < datetime.timedelta(seconds=20),
-            'elapsed_time < 20 seconds')
+            elapsed_time < datetime.timedelta(seconds=3 * WAITFOR_SECONDS),
+            'elapsed_time < 3 * WAITFOR_SECONDS')
 
     @pytest.mark.slow
     def test_gevent_socket_mssql_execute_wait_read_concurrency(self):
@@ -137,14 +150,15 @@ class GreenletTests(unittest.TestCase):
         elapsed_time = self._run_all_greenlets(
             self.greenlet_run_mssql_execute)
 
+        log.debug("concurrent greenlets took %s", elapsed_time)
         self.assertTrue(
-            elapsed_time < datetime.timedelta(seconds=20),
-            'elapsed_time < 20 seconds')
+            elapsed_time < datetime.timedelta(seconds=3 * WAITFOR_SECONDS),
+            'elapsed_time < 3 * WAITFOR_SECONDS')
 
     def test_timeout(self):
 
         def wait_callback(read_fileno):
-            gevent.socket.wait_read(read_fileno, timeout=3)
+            gevent.socket.wait_read(read_fileno, timeout=1)
 
         pymssql.set_wait_callback(wait_callback)
 
