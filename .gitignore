@@ -27,6 +27,9 @@ venv/
 .spyproject
 .jedi
 .vscode
+.devin
+.claude
+.ai-factory
 cython_debug/*
 src/pymssql/version.h
 

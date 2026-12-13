@@ -1,0 +1,20 @@
+{#- Show the pymssql version under the project name in the sidebar, above the search box.
+    sphinx_rtd_theme 3 dropped this line; on Read the Docs its version selector
+    shows the version instead, so the line is added only elsewhere.
+    The block is copied from the theme (instead of calling super()) so the version can
+    go between the project link and the search box. -#}
+{% extends "!layout.html" %}
+{%- block sidebartitle %}
+  {%- set _logo_url = logo_url|default(pathto('_static/' + (logo or ""), 1)) %}
+  {%- set _root_doc = root_doc|default(master_doc) %}
+  <a href="{{ pathto(_root_doc) }}"{% if not theme_logo_only %} class="icon icon-home"{% endif %}>
+    {% if not theme_logo_only %}{{ project }}{% endif %}
+    {%- if logo or logo_url %}
+      <img src="{{ _logo_url }}" class="logo" alt="{{ _('Logo') }}"/>
+    {%- endif %}
+  </a>
+  {%- if not READTHEDOCS %}
+    <div class="version" style="color: hsla(0, 0%, 100%, .5); margin-top: .4em;">{{ release }}</div>
+  {%- endif %}
+  {%- include "searchbox.html" %}
+{%- endblock %}
