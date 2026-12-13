@@ -37,6 +37,16 @@ cdef int PYMSSQL_DEBUG_ERRORS = 0
 cdef enum: PYMSSQL_CHARSETBUFSIZE = 100
 cdef enum: PYMSSQL_MSGSIZE = (1024 * 8)
 
+# Limits of a SQL batch sent to the server, used to compute max_query_size.
+# SQL Server accepts at most 65535 packets per batch; each packet carries an
+# 8-byte header, and a SQL batch starts with a 22-byte ALL_HEADERS block (TDS
+# 7.2 and later). Measured on SQL Server 2019 with 4096-byte packets: the
+# largest batch accepted is (65535 * (4096 - 8) - 22) bytes, that is
+# 133,953,529 UCS-2 characters.
+cdef enum: TDS_MAX_PACKETS_PER_BATCH = 65535
+cdef enum: TDS_PACKET_HEADER_SIZE = 8
+cdef enum: TDS_ALL_HEADERS_SIZE = 22
+
 #: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are tuples.
 ROW_FORMAT_TUPLE = 1
 #: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are dicts keyed
@@ -836,8 +846,12 @@ cdef class MSSQLConnection:
     property max_query_size:
         """int: The maximum size in bytes of a batch sent by :meth:`executemany`.
 
-        The default is 127 MiB. :meth:`executemany` sends a batch earlier if
-        adding the next query would make it reach this size. Read/write.
+        :meth:`executemany` sends a batch earlier if adding the next query would
+        make it reach this size; the size is that of the formatted SQL in the
+        client character set. After connecting it is the server's batch limit
+        for the negotiated packet size, ``(65535 * (packet size - 8) - 22) / 2``
+        characters (133,953,529 for 4096-byte packets); 127 MiB before
+        connecting or if the packet size is unknown. Read/write.
         """
         def __get__(self):
             return self._max_query_size
@@ -1031,6 +1045,7 @@ cdef class MSSQLConnection:
         # For Python 3, we need to convert unicode to byte strings
         cdef bytes dbname_bytes
         cdef char *dbname_cstr
+        cdef int packet_size
         # Put the DB name in the login LOGINREC because it helps with connections to Azure
         if database:
             dbname_bytes = database.encode('utf-8')
@@ -1068,6 +1083,17 @@ cdef class MSSQLConnection:
         log("_mssql.MSSQLConnection.__init__() -> attached connection to dbproc user data")
 
         self._connected = 1
+
+        # Size executemany() batches to the server's limit for the packet size
+        # negotiated at login; keep the default if the size is unknown.
+        packet_size = dbgetpacket(self.dbproc)
+        if packet_size > TDS_PACKET_HEADER_SIZE:
+            self._max_query_size = <int>((
+                <long long>TDS_MAX_PACKETS_PER_BATCH
+                * (packet_size - TDS_PACKET_HEADER_SIZE)
+                - TDS_ALL_HEADERS_SIZE) // 2)
+        log("_mssql.MSSQLConnection.__init__() -> packet size %d, max_query_size %d",
+            packet_size, self._max_query_size)
 
         if conn_properties is None:
             conn_properties = \

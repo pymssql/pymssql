@@ -735,8 +735,8 @@ cdef class Cursor:
 
         The operations are sent in batches of *batch_size* queries joined into one
         string. A batch is sent earlier if adding the next query would make the
-        string reach :attr:`_mssql.MSSQLConnection.max_query_size` (127 MiB by
-        default).
+        string reach :attr:`_mssql.MSSQLConnection.max_query_size` (by default the
+        server's batch limit for the connection's packet size).
 
         If *operation* is a ``SELECT`` query, all results except the result of the
         last batch are discarded.

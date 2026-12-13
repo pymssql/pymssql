@@ -564,6 +564,16 @@ cdef extern from "sqlfront.h":
     #     data coming from the server.
     int dbiordesc(DBPROCESS *) nogil
 
+    # Get the TDS packet size negotiated with the server.
+    #
+    #   Parameters:
+    #     dbproc    contains all information needed by db-lib to manage
+    #               communications with the server.
+    #
+    #   Return values:
+    #     The packet size in bytes, including the 8-byte packet header.
+    int dbgetpacket(DBPROCESS *)
+
     # Wait for results of a query from the server.
     #
     #   Parameters:

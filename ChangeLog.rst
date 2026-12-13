@@ -66,6 +66,12 @@ General
   passed as bytes. ``_mssql.MSSQLConnection.charset`` returns ``UTF-8`` and
   the text of the server messages is encoded in UTF-8.
 
+- ``_mssql.MSSQLConnection.max_query_size``, used by ``executemany()`` to
+  split batches, now defaults to the server's batch limit for the negotiated
+  packet size instead of a fixed 127 MiB. Batches near the limit are no
+  longer dropped by the server with small packets, and larger packets allow
+  larger batches.
+
 Documentation
 -------------
 

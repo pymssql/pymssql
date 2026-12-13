@@ -372,8 +372,12 @@ class MSSQLConnection:
     def max_query_size(self) -> int:
         """int: The maximum size in bytes of a batch sent by :meth:`executemany`.
 
-        The default is 127 MiB. :meth:`executemany` sends a batch earlier if
-        adding the next query would make it reach this size. Read/write.
+        :meth:`executemany` sends a batch earlier if adding the next query would
+        make it reach this size; the size is that of the formatted SQL in the
+        client character set. After connecting it is the server's batch limit
+        for the negotiated packet size, ``(65535 * (packet size - 8) - 22) / 2``
+        characters (133,953,529 for 4096-byte packets); 127 MiB before
+        connecting or if the packet size is unknown. Read/write.
         """
         ...
 
