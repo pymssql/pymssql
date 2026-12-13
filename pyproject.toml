@@ -89,10 +89,12 @@ before-all = [
 
 [tool.cibuildwheel.macos]
 environment = { PYMSSQL_FREETDS = "./deps", LD_LIBRARY_PATH = "./deps/lib" }
+# FreeTDS uses the system iconv (/usr/lib/libiconv), so Homebrew libiconv is not
+# installed. ./deps may be restored from the CI cache (build_wheels.yml); then the
+# FreeTDS build is skipped.
 before-all = [
             "brew install openssl",
-            "brew install libiconv",
-            "python3 ./dev/build.py --prefix=./deps --static-freetds"
+            "if [ -f ./deps/lib/libsybdb.a ]; then echo 'before_all: FreeTDS already built in ./deps, skipping dev/build.py'; else python3 ./dev/build.py --prefix=./deps --static-freetds; fi"
             ]
 
 [[tool.cibuildwheel.overrides]]

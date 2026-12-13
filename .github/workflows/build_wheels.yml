@@ -120,11 +120,66 @@ jobs:
         os: [ubuntu-24.04-arm, macos-15, macos-15-intel]
         arch: [auto]
 
+    env:
+      # Keep the formula version read for the cache key equal to the one installed.
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+
     steps:
 
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      # macOS: cache the Homebrew OpenSSL keg (compiled from source on the Intel
+      # runner, which has no bottles) and the FreeTDS build in ./deps, so
+      # cibuildwheel's before_all can skip both (see [tool.cibuildwheel.macos]).
+      - name: Resolve Homebrew OpenSSL formula
+        id: brew
+        if: runner.os == 'macOS'
+        run: |
+          info=$(brew info --json=v2 openssl)
+          name=$(jq -r '.formulae[0].name' <<<"$info")
+          version=$(jq -r '.formulae[0].versions.stable + (if .formulae[0].revision > 0 then "_\(.formulae[0].revision)" else "" end)' <<<"$info")
+          cellar=$(brew --cellar)
+          echo "brew: openssl formula=$name version=$version cellar=$cellar image=$ImageOS"
+          {
+            echo "name=$name"
+            echo "version=$version"
+            echo "cellar=$cellar"
+            echo "image=$ImageOS"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache Homebrew OpenSSL
+        id: cache-openssl
+        if: runner.os == 'macOS'
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.brew.outputs.cellar }}/${{ steps.brew.outputs.name }}
+          key: brew-${{ steps.brew.outputs.name }}-${{ steps.brew.outputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.brew.outputs.image }}
+
+      - name: Link cached Homebrew OpenSSL
+        if: runner.os == 'macOS' && steps.cache-openssl.outputs.cache-hit == 'true'
+        run: |
+          brew link --overwrite "${{ steps.brew.outputs.name }}"
+          prefix=$(brew --prefix openssl)
+          echo "brew: openssl prefix=$prefix"
+          # brew --prefix prints the opt path even when it does not exist.
+          for f in "$prefix/include/openssl/ssl.h" "$prefix/lib/libssl.dylib"; do
+            if [ -e "$f" ]; then
+              echo "brew: found $f"
+            else
+              echo "::error::cached OpenSSL is not usable: $f is missing"
+              exit 1
+            fi
+          done
+
+      - name: Cache FreeTDS build
+        if: runner.os == 'macOS'
+        uses: actions/cache@v6
+        with:
+          path: deps
+          key: freetds-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.brew.outputs.image }}-${{ steps.brew.outputs.version }}-${{ hashFiles('dev/build.py', 'pyproject.toml') }}
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.3.5
