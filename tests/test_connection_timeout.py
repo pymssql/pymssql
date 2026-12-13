@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import logging
 import socket
 import struct
 import threading
@@ -7,6 +8,21 @@ import time
 
 import pytest
 import pymssql
+from pymssql import _mssql
+
+log = logging.getLogger(__name__)
+
+
+@pytest.fixture(autouse=True)
+def _restore_login_timeout():
+    """Restore the process-wide login timeout after each test.
+
+    pymssql.connect() sets _mssql.login_timeout on every call; without this a
+    test's value would apply to later _mssql.connect() calls in the process.
+    """
+    saved = _mssql.login_timeout
+    yield
+    _mssql.login_timeout = saved
 
 
 def _tds_packet(body):
@@ -119,6 +135,50 @@ class _TdsStub:
                     # Leave the query batch unanswered to trigger its timeout.
         except (ConnectionError, OSError, TimeoutError):
             return
+
+
+class _SilentServer:
+    """Accepts TCP connections and never answers, to make the login time out."""
+
+    def __init__(self):
+        self._socket = socket.socket()
+        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen()
+        self._socket.settimeout(0.2)
+        self.port = self._socket.getsockname()[1]
+        self.accepted = 0
+        self._clients = []
+        self._stopping = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args):
+        # close() does not wake a thread blocked in accept(), so stop the loop
+        # with an event and the accept timeout.
+        self._stopping.set()
+        self._socket.close()
+        self._thread.join(timeout=1)
+        for client in self._clients:
+            try:
+                client.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            client.close()
+
+    def _serve(self):
+        while not self._stopping.is_set():
+            try:
+                client, _ = self._socket.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self._clients.append(client)
+            self.accepted += 1
 
 
 def _run_query(connection, errors):
@@ -262,19 +322,32 @@ def test_query_timeout_rejects_negative_values():
             connection.close()
 
 
-@pytest.mark.slow
-@pytest.mark.mssql_server_required
-@pytest.mark.timeout(120)
-@pytest.mark.xfail(strict=False)
-@pytest.mark.parametrize('to', [2])
-def test_remote_connect_timeout(to):
+def _timed_failed_login(**kwargs):
+    """Connect to a silent server; return (elapsed seconds, connections accepted)."""
+    with _SilentServer() as server:
+        started = time.monotonic()
+        with pytest.raises(pymssql.OperationalError):
+            pymssql.connect(server="127.0.0.1", port=str(server.port), user="u",
+                            password="p", **kwargs)
+        elapsed = time.monotonic() - started
+    log.debug("login with %r failed after %.2f s, %d connection(s) accepted",
+              kwargs, elapsed, server.accepted)
+    return elapsed, server.accepted
 
-    t = time.time()
-    try:
-        pymssql.connect(server="www.google.com", port=81, user='username', password='password',
-                            login_timeout=to)
-    except pymssql.OperationalError:
-        pass
-    t = time.time() - t
-    print('remote: requested {} -> {} actual timeout'.format(to, t))
-    assert t == pytest.approx(to, 5), "{} != {}".format(t, to)
+
+@pytest.mark.timeout(60)
+def test_login_timeout_pinned_tds_version():
+    """With an explicit tds_version the login gives up after login_timeout."""
+    elapsed, accepted = _timed_failed_login(login_timeout=1, tds_version="7.4")
+    assert 1 <= elapsed < 2
+    assert accepted == 1
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.xfail(strict=False, reason="default tds_version retries the login: "
+                                        "2 x login_timeout + about 5 s")
+def test_login_timeout_default_tds_version():
+    """Without tds_version the login should also give up after login_timeout."""
+    elapsed, accepted = _timed_failed_login(login_timeout=1)
+    assert 1 <= elapsed < 2
+    assert accepted == 1

@@ -6,8 +6,9 @@ import psutil
 import pymssql
 import pytest
 
+from .helpers import closed_local_port
 
-@pytest.mark.slow
+
 @pytest.mark.xfail(reason="Memory test is not stable")
 def test_memory_leak_on_unsuccessful_connect():
     """
@@ -16,13 +17,14 @@ def test_memory_leak_on_unsuccessful_connect():
     usage pattern. So this is an indirect test which is somewhat flaky and
     because of that is marked 'xfail'.
     """
+    port = str(closed_local_port())
     p = psutil.Process()
     m0 = p.memory_full_info()
     for i in range(10):
         gc.collect()
         try:
-            pymssql.connect(server="www.google.com", port=81, user='username',
-                            password='password', login_timeout=1)
+            pymssql.connect(server="127.0.0.1", port=port, user='username',
+                            password='password')
         except:
             pass
         gc.collect()

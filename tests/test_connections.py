@@ -5,6 +5,7 @@ Test connection to database.
 
 from __future__ import with_statement
 from os import path, makedirs, environ
+import logging
 import re
 import unittest
 import tempfile
@@ -13,7 +14,10 @@ import pytest
 
 from pymssql import _mssql
 
-from .helpers import config, mssqlconn, pymssqlconn
+from .helpers import closed_local_port, config, mssqlconn, pymssqlconn
+
+log = logging.getLogger(__name__)
+
 server = config.server
 username = config.user
 password = config.password
@@ -139,30 +143,35 @@ class TestCons(unittest.TestCase):
         conn.close()
 
 
-@pytest.mark.slow
 class TestFailedConnection(unittest.TestCase):
 
-    @pytest.mark.xfail(strict=False, reason="Could timeout, or fail with different error messages")
-    @pytest.mark.timeout(600)
+    @pytest.mark.timeout(30)
     def test_repeated_failed_connections(self):
         # This is a test for https://github.com/pymssql/pymssql/issues/145
         # (Repeated failed connections result in error string getting longer
         # and longer)
-
-        _mssql.login_timeout = 5
+        #
+        # A closed local port refuses the connect at once, so the test needs
+        # no network and no login_timeout (which is process-wide).
+        port = closed_local_port()
         last_exc_message = None
         for i in range(5):
             try:
                 _mssql.connect(
-                    server='www.google.com',
-                    port=81,
+                    server='127.0.0.1',
+                    port=str(port),
                     user='joe',
                     password='secret',
                     database='tempdb')
             except Exception as exc:
+                exc_number = exc.args[0][0]
                 exc_message = exc.args[0][1]
+                log.debug("failed connect %d: error %s, message length %d",
+                          i, exc_number, len(exc_message))
 
                 if last_exc_message:
                     self.assertEqual(exc_message, last_exc_message)
 
                 last_exc_message = exc_message
+            else:
+                self.fail("connect to a closed port succeeded")

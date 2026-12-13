@@ -5,6 +5,7 @@ Various test helper functions.
 
 import logging
 import os
+import socket
 import uuid
 
 import pytest
@@ -22,6 +23,20 @@ def mark_slow(f):
     return f
 
 mssql_server_required = pytest.mark.mssql_server_required
+
+
+def closed_local_port():
+    """Return a local TCP port with nothing listening on it.
+
+    A connect to it is refused at once, so tests of failed connects do not wait
+    for a network timeout.
+    """
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    log.debug("closed local port %d", port)
+    return port
 
 
 

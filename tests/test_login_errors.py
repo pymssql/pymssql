@@ -15,16 +15,7 @@ import pytest
 
 from pymssql import _mssql
 
-from .helpers import config
-
-
-def _closed_port():
-    """Return a local TCP port with nothing listening on it."""
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
-    return port
+from .helpers import closed_local_port, config
 
 
 class _DroppingServer:
@@ -86,7 +77,7 @@ def test_consecutive_failed_connects_report_their_own_error():
     assert login_failed.severity > 9
 
     refused = _failed_connect(
-        server="127.0.0.1", port=str(_closed_port()), user="sa", password="x")
+        server="127.0.0.1", port=str(closed_local_port()), user="sa", password="x")
     assert _dblib_errors(refused.text) == {20009}
     assert refused.number == 20009
     assert refused.severity == 9
@@ -109,7 +100,7 @@ def test_concurrent_failed_connects_report_their_own_error():
     num_threads = 16
     iterations = 10
     problems = []
-    refused_port = str(_closed_port())
+    refused_port = str(closed_local_port())
 
     with _DroppingServer() as dropper:
         dropper_port = str(dropper.port)
