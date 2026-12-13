@@ -14,7 +14,7 @@ import pytest
 
 from pymssql import _mssql
 
-from .helpers import closed_local_port, config, mssqlconn, pymssqlconn
+from .helpers import DroppingServer, config, mssqlconn, pymssqlconn
 
 log = logging.getLogger(__name__)
 
@@ -151,27 +151,28 @@ class TestFailedConnection(unittest.TestCase):
         # (Repeated failed connections result in error string getting longer
         # and longer)
         #
-        # A closed local port refuses the connect at once, so the test needs
-        # no network and no login_timeout (which is process-wide).
-        port = closed_local_port()
+        # A local listener that hangs up makes each connect fail at once on
+        # every platform (a closed port is slow on Windows), without network
+        # and without login_timeout (which is process-wide).
         last_exc_message = None
-        for i in range(5):
-            try:
-                _mssql.connect(
-                    server='127.0.0.1',
-                    port=str(port),
-                    user='joe',
-                    password='secret',
-                    database='tempdb')
-            except Exception as exc:
-                exc_number = exc.args[0][0]
-                exc_message = exc.args[0][1]
-                log.debug("failed connect %d: error %s, message length %d",
-                          i, exc_number, len(exc_message))
+        with DroppingServer() as dropper:
+            for i in range(5):
+                try:
+                    _mssql.connect(
+                        server='127.0.0.1',
+                        port=str(dropper.port),
+                        user='joe',
+                        password='secret',
+                        database='tempdb')
+                except Exception as exc:
+                    exc_number = exc.args[0][0]
+                    exc_message = exc.args[0][1]
+                    log.debug("failed connect %d: error %s, message length %d",
+                              i, exc_number, len(exc_message))
 
-                if last_exc_message:
-                    self.assertEqual(exc_message, last_exc_message)
+                    if last_exc_message:
+                        self.assertEqual(exc_message, last_exc_message)
 
-                last_exc_message = exc_message
-            else:
-                self.fail("connect to a closed port succeeded")
+                    last_exc_message = exc_message
+                else:
+                    self.fail("connect to a server that hangs up succeeded")

@@ -339,7 +339,9 @@ def _timed_failed_login(**kwargs):
 def test_login_timeout_pinned_tds_version():
     """With an explicit tds_version the login gives up after login_timeout."""
     elapsed, accepted = _timed_failed_login(login_timeout=1, tds_version="7.4")
-    assert 1 <= elapsed < 2
+    # FreeTDS's deadline can fire a clock tick early as measured here: 0.99996 s
+    # was seen on Windows ARM64.
+    assert 0.9 <= elapsed < 2
     assert accepted == 1
 
 
@@ -349,5 +351,5 @@ def test_login_timeout_pinned_tds_version():
 def test_login_timeout_default_tds_version():
     """Without tds_version the login should also give up after login_timeout."""
     elapsed, accepted = _timed_failed_login(login_timeout=1)
-    assert 1 <= elapsed < 2
+    assert 0.9 <= elapsed < 2
     assert accepted == 1

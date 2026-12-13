@@ -8,52 +8,13 @@ connect reports its own error, both one after another and concurrently.
 """
 
 import re
-import socket
 import threading
 
 import pytest
 
 from pymssql import _mssql
 
-from .helpers import closed_local_port, config
-
-
-class _DroppingServer:
-    """Accepts connections, reads the prelogin packet and hangs up."""
-
-    def __init__(self):
-        self._socket = socket.socket()
-        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._socket.bind(("127.0.0.1", 0))
-        self._socket.listen(64)
-        self.port = self._socket.getsockname()[1]
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-
-    def __enter__(self):
-        self._thread.start()
-        return self
-
-    def __exit__(self, *args):
-        self._socket.close()
-        self._thread.join(timeout=1)
-
-    def _serve(self):
-        while True:
-            try:
-                client, _ = self._socket.accept()
-            except OSError:
-                return
-            try:
-                client.settimeout(5)
-                client.recv(8192)
-            except OSError:
-                pass
-            finally:
-                try:
-                    client.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                client.close()
+from .helpers import DroppingServer, closed_local_port, config
 
 
 def _dblib_errors(text):
@@ -102,7 +63,7 @@ def test_concurrent_failed_connects_report_their_own_error():
     problems = []
     refused_port = str(closed_local_port())
 
-    with _DroppingServer() as dropper:
+    with DroppingServer() as dropper:
         dropper_port = str(dropper.port)
 
         def connect_and_fail(thread_id):

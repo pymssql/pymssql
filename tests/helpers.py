@@ -6,6 +6,7 @@ Various test helper functions.
 import logging
 import os
 import socket
+import threading
 import uuid
 
 import pytest
@@ -37,6 +38,61 @@ def closed_local_port():
     sock.close()
     log.debug("closed local port %d", port)
     return port
+
+
+class DroppingServer:
+    """Local listener that accepts, reads the prelogin packet and hangs up.
+
+    A connect to it fails quickly on every platform. A closed port is slower on
+    Windows, which retries a refused connect (about 2 s per connect, inferred
+    from CI timings).
+    """
+
+    def __init__(self):
+        self._socket = socket.socket()
+        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(64)
+        # close() does not wake a thread blocked in accept(), so the loop polls
+        # an event with a short accept timeout.
+        self._socket.settimeout(0.2)
+        self.port = self._socket.getsockname()[1]
+        self.accepted = 0
+        self._stopping = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        log.debug("dropping server listening on port %d", self.port)
+        return self
+
+    def __exit__(self, *args):
+        self._stopping.set()
+        self._socket.close()
+        self._thread.join(timeout=1)
+        log.debug("dropping server on port %d stopped, %d connection(s) accepted",
+                  self.port, self.accepted)
+
+    def _serve(self):
+        while not self._stopping.is_set():
+            try:
+                client, _ = self._socket.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self.accepted += 1
+            try:
+                client.settimeout(5)
+                client.recv(8192)
+            except OSError:
+                pass
+            finally:
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                client.close()
 
 
 
