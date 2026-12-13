@@ -283,7 +283,11 @@ class MSSQLConnection:
     debug_queries: bool
     @property
     def charset(self) -> str | None:
-        """str: The character set name passed to the constructor, or ``None``."""
+        """str: The character set name used to exchange data with FreeTDS, or ``None``.
+
+        This is the one passed to the constructor, or ``UTF-8`` if FreeTDS is able
+        to convert data to the encoding of the columns.
+        """
         ...
 
     @property
