@@ -7,6 +7,7 @@ keeps them in "no-connection" error state. These tests check that each failed
 connect reports its own error, both one after another and concurrently.
 """
 
+import re
 import socket
 import threading
 
@@ -64,6 +65,11 @@ class _DroppingServer:
                 client.close()
 
 
+def _dblib_errors(text):
+    """Return the set of DB-Library message numbers in an error text."""
+    return {int(n) for n in re.findall(rb"DB-Lib error message (\d+)", text)}
+
+
 def _failed_connect(**kwargs):
     with pytest.raises(_mssql.MSSQLDatabaseException) as excinfo:
         _mssql.connect(**kwargs)
@@ -81,7 +87,7 @@ def test_consecutive_failed_connects_report_their_own_error():
 
     refused = _failed_connect(
         server="127.0.0.1", port=str(_closed_port()), user="sa", password="x")
-    assert b"Connection refused" in refused.text
+    assert _dblib_errors(refused.text) == {20009}
     assert refused.number == 20009
     assert refused.severity == 9
 
@@ -90,10 +96,15 @@ def test_consecutive_failed_connects_report_their_own_error():
 def test_concurrent_failed_connects_report_their_own_error():
     """Concurrent failed connects do not mix up their error text.
 
-    Half of the threads connect to a closed port ("Connection refused"), half
-    to a server that hangs up after the prelogin ("Unexpected EOF"). Finding 4
-    in the research is an inference from the code; if this cannot fail before
-    the fix it stays as a regression test.
+    Half of the threads connect to a closed port, half to a server that hangs
+    up after the prelogin. Finding 4 in the research is an inference from the
+    code; if this cannot fail before the fix it stays as a regression test.
+
+    The two cases are told apart by DB-Library message number, not by the
+    operating system's text: a refused connect reports only 20009 ("Unable to
+    connect") on every platform. A dropped one never reports 20009, but its
+    other messages differ: Linux reports "Unexpected EOF" (20017), macOS may
+    report "Connection reset by peer" (20004) and Windows only 20002.
     """
     num_threads = 16
     iterations = 10
@@ -111,13 +122,13 @@ def test_concurrent_failed_connects_report_their_own_error():
                     _mssql.connect(server="127.0.0.1", port=port, user="sa",
                                    password="x")
                 except _mssql.MSSQLDatabaseException as exc:
-                    text = exc.text
+                    errors = _dblib_errors(exc.text)
                     if refuse:
-                        ok = b"Connection refused" in text and b"EOF" not in text
+                        ok = errors == {20009}
                     else:
-                        ok = b"EOF" in text and b"Connection refused" not in text
+                        ok = bool(errors) and 20009 not in errors
                     if not ok:
-                        problems.append((thread_id, text))
+                        problems.append((thread_id, exc.text))
                 except Exception as exc:
                     problems.append((thread_id, repr(exc)))
                 else:
