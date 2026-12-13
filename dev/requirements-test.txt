@@ -3,4 +3,5 @@ psutil<7.2.3
 pytest
 pytest-subtests
 pytest-timeout
+pytest-xdist
 sqlalchemy

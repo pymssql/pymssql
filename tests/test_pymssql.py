@@ -4,6 +4,7 @@ Test pymssql module.
 """
 
 import unittest
+import uuid
 
 import pytest
 
@@ -154,7 +155,8 @@ class TestAutocommit(unittest.TestCase, PyTableBase):
     insert_query = 'INSERT INTO {tname} VALUES (%s)'.format(tname=tname)
     select_query = 'SELECT * FROM {tname} WHERE name = (%s)'.format(tname=tname)
 
-    test_db_name = 'autocommit_test_database'
+    # Unique per session: the server may be shared by several test runs.
+    test_db_name = f'autocommit_test_database_{uuid.uuid4().hex[:8]}'
 
     def setUp(self):
         PyTableBase.setUp(self)
@@ -184,7 +186,7 @@ class TestAutocommit(unittest.TestCase, PyTableBase):
         """
         cur = pymssqlconn(autocommit=False).cursor()
         with pytest.raises(pym.OperationalError) as excinfo:
-            cur.execute("CREATE DATABASE autocommit_test_database")
+            cur.execute("CREATE DATABASE {0}".format(self.test_db_name))
         expected_msg = "CREATE DATABASE statement not allowed within multi-statement transaction"
         assert expected_msg in excinfo.exconly()
 

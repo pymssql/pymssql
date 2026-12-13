@@ -4,13 +4,24 @@ Pytest configuration.
 """
 
 import decimal
+import logging
 import os
 from configparser import ConfigParser
 
 import pytest
 
 import tests.helpers as th
-from .helpers import clear_db, get_app_lock, release_app_lock
+from .helpers import (
+    clear_db,
+    close_test_server,
+    connect_test_server,
+    create_session_database,
+    drop_session_database,
+    session_database_name,
+    sweep_orphan_session_databases,
+)
+
+log = logging.getLogger(__name__)
 
 cdir = os.path.dirname(__file__)
 cfgpath = os.path.join(cdir, 'tests.cfg')
@@ -69,16 +80,61 @@ def pytest_configure(config):
     th.config.ipaddress = os.getenv('PYMSSQL_TEST_IPADDRESS') or _parser.get(section, 'ipaddress')
     th.config.instance = os.getenv('PYMSSQL_TEST_INSTANCE') or _parser.get(section, 'instance')
     th.config.orig_decimal_prec = decimal.getcontext().prec
+    th.config.configured_database = th.config.database
+    th.config.session_database = None
 
     for marker, info in optional_markers.items():
         config.addinivalue_line("markers",
                                 "{}: {}".format(marker, info['marker-descr']))
 
-    if get_app_lock():
-        clear_db()
 
-def pytest_unconfigure(config):
-    release_app_lock()
+def pytest_sessionstart(session):
+    """Give this pytest process its own database.
+
+    Runs here rather than in pytest_configure: the logging plugin is set up after
+    our pytest_configure, and ``pytest --help`` runs pytest_configure without
+    starting a session. It still runs before collection, so tests that read
+    ``th.config.database`` at import time see the new name.
+    """
+    config = session.config
+    worker = getattr(config, "workerinput", {}).get("workerid", "main")
+
+    # Same test as xdist.is_xdist_controller(): the controller runs no tests.
+    if not hasattr(config, "workerinput") and \
+            getattr(config.option, "dist", "no") != "no":
+        log.info("Test database mode: xdist-controller (the workers create theirs)")
+        return
+
+    if not connect_test_server():
+        log.info("Test database mode: no-server (worker %s)", worker)
+        return
+
+    name = session_database_name()
+    if create_session_database(name):
+        th.config.database = name
+        th.config.session_database = name
+        log.info("Test database mode: session (worker %s, database %s)", worker, name)
+        sweep_orphan_session_databases()
+        return
+
+    log.warning("Test database mode: fallback (worker %s). Using configured "
+                "database %s; objects in it will be dropped.",
+                worker, th.config.database)
+    clear_db()
+    if hasattr(config, "workerinput"):
+        config.issue_config_time_warning(
+            pytest.PytestWarning(
+                "pymssql tests: CREATE DATABASE is not allowed, so all xdist "
+                "workers share the configured database %r and can drop each "
+                "other's tables." % th.config.database),
+            stacklevel=2)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    name = getattr(th.config, "session_database", None)
+    if name:
+        drop_session_database(name)
+    close_test_server()
 
 
 def pytest_collection_modifyitems(config, items):
