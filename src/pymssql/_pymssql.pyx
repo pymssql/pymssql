@@ -397,7 +397,22 @@ cdef class Connection:
         ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
         tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
 
+        :class:`datetime.date` values are sent as ``YYYY-MM-DD`` text. For dates
+        before 1753-01-01 in date or time columns, use :meth:`Cursor.execute`
+        instead. Character columns such as ``varchar`` accept earlier dates.
+
         A pymssql extension to the DB-API 2.0.
+
+        Warning:
+            Rows are validated as they are sent. With autocommit enabled, a
+            conversion error can leave earlier batches committed. The exception
+            does not report how many rows were inserted. Check the target table
+            before retrying to avoid duplicates.
+
+            A conversion error after rows have been sent can leave the connection
+            unusable. Close it and open a new one. Closing the connection rolls
+            back any uncommitted work, including earlier batches in the same
+            transaction.
 
         Args:
             table_name (str): The name of the target table.
@@ -405,15 +420,16 @@ cdef class Connection:
             column_ids (list[int]): The IDs of the target columns, one per value in
                 a row; the first column of a table has ID 1. When ``None``, the
                 n-th value goes to the n-th column.
-            batch_size (int): Commit the rows to the target table after every
-                *batch_size* rows.
+            batch_size (int): Number of rows per batch. With autocommit enabled,
+                each batch is committed separately.
             tablock (bool): Set the ``TABLOCK`` hint.
             check_constraints (bool): Set the ``CHECK_CONSTRAINTS`` hint.
             fire_triggers (bool): Set the ``FIRE_TRIGGERS`` hint.
 
         Raises:
             InterfaceError: The connection is closed.
-            ValueError: A row has more values than *column_ids*.
+            ValueError: A row has more values than *column_ids*, or a date before
+                1753-01-01 targets a date or time column or an unknown column type.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 
         .. versionadded:: 2.2.0
@@ -421,6 +437,7 @@ cdef class Connection:
         cdef int batch_counter = 0
         cdef _mssql.MSSQLConnection conn = self._conn
         cdef object unicode_column_ids = set()
+        cdef object temporal_column_ids = None
         cdef object identity_column_ids = set()
         cdef object column_id
         cdef bint keep_identity = False
@@ -431,13 +448,21 @@ cdef class Connection:
             lookup_name = lookup_name.decode(conn._input_charset or conn.charset or 'utf-8')
         columns_view, lookup_name = bulk_copy_column_source(lookup_name)
 
+        # BCP uses one-based positions; sys.columns.column_id can have gaps after DROP COLUMN.
         conn.execute_query(
-            "SELECT column_id, TYPE_NAME(system_type_id) AS system_type_name, is_identity "
+            "SELECT ROW_NUMBER() OVER (ORDER BY column_id) AS column_id, "
+            "TYPE_NAME(system_type_id) AS system_type_name, is_identity "
             f"FROM {columns_view} "
             "WHERE object_id = OBJECT_ID(%s)",
             lookup_name
         )
         for column in conn:
+            # Keep the guard if no column metadata is available.
+            if temporal_column_ids is None:
+                temporal_column_ids = set()
+            if column['system_type_name'] in (None, 'date', 'datetime', 'datetime2',
+                                               'datetimeoffset', 'smalldatetime', 'time'):
+                temporal_column_ids.add(column['column_id'])
             if column['system_type_name'] in ('nchar', 'ntext', 'nvarchar', 'xml'):
                 unicode_column_ids.add(column['column_id'])
             if column['is_identity']:
@@ -468,7 +493,7 @@ cdef class Connection:
                 conn.bcp_batch()
                 batch_counter = 0
 
-            conn.bcp_sendrow(element, column_ids, unicode_column_ids)
+            conn.bcp_sendrow(element, column_ids, unicode_column_ids, temporal_column_ids)
             batch_counter += 1
         conn.bcp_done()
 
@@ -642,6 +667,12 @@ cdef class Cursor:
                 param_output = False
 
             db_type = _mssql.py2db_type(param_type, param_value)
+            # A date with no value is declared as DATE, which only exists
+            # from TDS 7.3; a date with a value is sent as text.
+            if (db_type == _mssql.SQLDATE and param_value is None
+                    and self._source._conn.tds_version_tuple is not None
+                    and self._source._conn.tds_version_tuple < (7, 3)):
+                db_type = _mssql.SQLDATETIME
 
             proc.bind(param_value, db_type, output=param_output)
         try:
