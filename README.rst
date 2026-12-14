@@ -2,14 +2,14 @@
 pymssql - DB-API interface to Microsoft SQL Server
 ==================================================
 
-.. image:: https://github.com/pymssql/pymssql/workflows/Wheels/badge.svg
-        :target: https://github.com/pymssql/pymssql/actions?query=workflow%3A%22Wheels%22
+.. image:: https://github.com/pymssql/pymssql/actions/workflows/build_wheels.yml/badge.svg
+        :target: https://github.com/pymssql/pymssql/actions/workflows/build_wheels.yml
 
-.. image:: http://img.shields.io/pypi/dm/pymssql.svg
-        :target: https://pypi.python.org/pypi/pymssql/
+.. image:: https://img.shields.io/pypi/dm/pymssql.svg
+        :target: https://pypi.org/project/pymssql/
 
-.. image:: http://img.shields.io/pypi/v/pymssql.svg
-        :target: https://pypi.python.org/pypi/pymssql/
+.. image:: https://img.shields.io/pypi/v/pymssql.svg
+        :target: https://pypi.org/project/pymssql/
 
 A simple database interface for `Python`_ that builds on top of `FreeTDS`_ to
 provide a Python DB-API (`PEP-249`_) interface to `Microsoft SQL Server`_.
