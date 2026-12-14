@@ -2,6 +2,18 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+General
+-------
+
+- ``bulk_copy()`` now looks up Unicode and identity columns in ``tempdb``
+  for schema-qualified and quoted temporary tables such as ``dbo.#t``
+  and ``"#t"`` (follow-up to #1021). For three-part names such as
+  ``otherdb.dbo.orders``, it uses the target database's catalog.
+
+
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
 
