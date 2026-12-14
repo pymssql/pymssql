@@ -13,7 +13,15 @@
       <img src="{{ _logo_url }}" class="logo" alt="{{ _('Logo') }}"/>
     {%- endif %}
   </a>
-  {%- if not READTHEDOCS %}
+  {%- if READTHEDOCS or DEBUG %}
+    {#- Kept from the theme: Read the Docs fills in its version selector here. #}
+    {%- if theme_version_selector or theme_language_selector %}
+      <div class="switch-menus">
+        <div class="version-switch"></div>
+        <div class="language-switch"></div>
+      </div>
+    {%- endif %}
+  {%- else %}
     <div class="version" style="color: hsla(0, 0%, 100%, .5); margin-top: .4em;">{{ release }}</div>
   {%- endif %}
   {%- include "searchbox.html" %}

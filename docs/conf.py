@@ -143,17 +143,14 @@ intersphinx_cache_limit = 90  # days
 # a list of builtin themes.
 #html_theme = 'default'
 
-# on_rtd is whether we are on readthedocs.org, this line of code grabbed from docs.readthedocs.org
-on_rtd = os.environ.get('READTHEDOCS', None) == 'True'
-
-if not on_rtd:  # only import and set the theme if we're building docs locally
-    import sphinx_rtd_theme
-    html_theme = 'sphinx_rtd_theme'
-    html_context = {
-        'display_github': True,
-        'github_user': 'pymssql',
-        'github_repo': 'pymssql',
-    }
+# Set the theme on every build: Read the Docs no longer sets it, and without this
+# its builds fall back to Sphinx's default theme (alabaster).
+html_theme = 'sphinx_rtd_theme'
+html_context = {
+    'display_github': True,
+    'github_user': 'pymssql',
+    'github_repo': 'pymssql',
+}
 
 # Theme options are theme-specific and customize the look and feel of a theme
 # further.  For a list of options available for each theme, see the
