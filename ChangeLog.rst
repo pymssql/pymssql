@@ -2,11 +2,13 @@ Recent Changes
 ==============
 
 
-Version 2.4.8 - unreleased
-==========================
+Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
+=============================================
 
 General
 -------
+
+- Update FreeTDS to 1.6.3.
 
 - The query timeout (``timeout`` in ``pymssql.connect()``,
   ``MSSQLConnection.query_timeout``) now applies to its own connection only.
@@ -37,7 +39,7 @@ General
   ``varchar`` and ``decimal`` (fixes #597). Bind ``None`` to send NULL. The
   value of a ``uniqueidentifier`` output parameter is sent only if FreeTDS
   supports ``DBSETLCHARCONV``, older versions can't send it and NULL is still
-  sent.
+  sent. Thanks to dirtyvanity and Frediano Ziglio.
 
   Compatibility note: code that bound a placeholder such as ``0`` to an
   output parameter used to send NULL and now sends that value, so a procedure
@@ -47,30 +49,41 @@ General
 - An ``int`` or ``bit`` output parameter bound to ``None`` (``SQLINTN``,
   ``SQLBITN``, or ``pymssql.output(bool)`` in ``callproc()``) is sent as NULL
   instead of being left out, which made the server report a missing
-  parameter or shifted later positional parameters.
+  parameter or shifted later positional parameters. Thanks to dirtyvanity.
 
 - ``tinyint``, ``smallint`` and ``bit`` parameters are passed to FreeTDS in
   their exact size, so their values are right on big-endian platforms, and
   out-of-range ``tinyint`` and ``smallint`` values raise
   ``MSSQLDriverException`` instead of being silently truncated. Any non-zero
   integer bound to a ``bit`` is sent as 1 (``256`` used to be sent as 0).
+  Thanks to dirtyvanity.
 
 - Let FreeTDS convert character data if it supports ``DBSETLCHARCONV``.
   bulk_copy() now converts strings to the encoding of ``char``, ``varchar``
   and ``text`` columns instead of storing them encoded in the connection
-  charset. It fails if the column cannot represent them.
+  charset. It fails if the column cannot represent them. Thanks to Frediano
+  Ziglio.
 
 - If FreeTDS does the conversion the connection always uses UTF-8 to exchange
   data with it, so strings are not limited by the ``charset`` parameter. It is
   still used to decode queries, table names and stored procedure parameters
   passed as bytes. ``_mssql.MSSQLConnection.charset`` returns ``UTF-8`` and
-  the text of the server messages is encoded in UTF-8.
+  the text of the server messages is encoded in UTF-8. Thanks to Frediano
+  Ziglio.
 
 - ``_mssql.MSSQLConnection.max_query_size``, used by ``executemany()`` to
   split batches, now defaults to the server's batch limit for the negotiated
   packet size instead of a fixed 127 MiB. Batches near the limit are no
   longer dropped by the server with small packets, and larger packets allow
   larger batches.
+
+- Terminate the message, server name and procedure name buffers in the
+  DB-Library message handler; a message that filled its buffer could be read
+  past its end.
+
+- The ``TypeError`` raised for a ``SQLDATE`` value that is not a
+  ``datetime.date`` shows the type of the value instead of the literal text
+  ``{type(value)}``. Thanks to Alex Glass.
 
 Documentation
 -------------
@@ -89,6 +102,18 @@ Documentation
   created by ``pymssql.connect()``, and its documented constructor signature was
   wrong; there is no ``StandardError`` exception, ``Warning`` and ``Error`` derive
   from ``Exception``.
+
+Internals
+---------
+
+- Each test session runs in its own temporary database, so test runs no
+  longer clear the configured database or block each other. If the login
+  cannot CREATE DATABASE, the tests fall back to the configured database with
+  a warning.
+- The tests run in parallel with ``pytest -n auto`` and no longer need
+  internet access; the full suite is much faster.
+- Wheel tests run with pytest-xdist; gevent and psutil are installed only from
+  binary wheels, and the macOS jobs cache the OpenSSL and FreeTDS builds.
 
 
 Version 2.4.7 - 2026-12-04 - Mikhail Terekhov
