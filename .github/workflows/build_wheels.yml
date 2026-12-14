@@ -96,7 +96,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: pypa/cibuildwheel@v4.3.5
+      - uses: pypa/cibuildwheel@v4.4.0
         with:
           only: ${{ matrix.only }}
         env:
@@ -182,7 +182,7 @@ jobs:
           key: freetds-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.brew.outputs.image }}-${{ steps.brew.outputs.version }}-${{ hashFiles('dev/build.py', 'pyproject.toml') }}
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@v4.3.5
+        uses: pypa/cibuildwheel@v4.4.0
         env:
           CIBW_ARCHS_LINUX: ${{ matrix.arch }}
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
@@ -253,7 +253,7 @@ jobs:
         run: choco install gperf
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@v4.3.5
+        uses: pypa/cibuildwheel@v4.4.0
         env:
           CIBW_ARCHS_WINDOWS: ${{ matrix.arch }}
 
