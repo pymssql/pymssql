@@ -15,7 +15,7 @@ def bulk_copy_column_source(table_name: str) -> tuple[str, str]:
     database = _unquote_identifier(parts[0].strip()) if len(parts) == 3 else ""
     if database.lower() == "tempdb":
         return "tempdb.sys.columns", table_name
-    if _unquote_identifier(parts[-1]).startswith("#"):
+    if _unquote_identifier(parts[-1].strip()).startswith("#"):
         schema = parts[-2] if len(parts) > 1 else ""
         return "tempdb.sys.columns", f"tempdb.{schema}.{parts[-1]}"
     if database:
@@ -28,34 +28,25 @@ def bulk_copy_column_source(table_name: str) -> tuple[str, str]:
 def _split_multipart_name(name: str) -> list[str]:
     """Split on dots that are outside ``[]`` and ``""`` delimiters."""
     parts: list[str] = []
-    buf: list[str] = []
+    start = 0
+    closer = ""
     i = 0
     n = len(name)
     while i < n:
         ch = name[i]
-        if ch == ".":
-            parts.append("".join(buf))
-            buf = []
-            i += 1
-            continue
-        if ch in ("[", '"'):
+        if closer:
+            if ch == closer:
+                if i + 1 < n and name[i + 1] == closer:
+                    i += 2
+                    continue
+                closer = ""
+        elif ch in ("[", '"'):
             closer = "]" if ch == "[" else '"'
-            buf.append(ch)
-            i += 1
-            while i < n:
-                buf.append(name[i])
-                if name[i] == closer:
-                    if i + 1 < n and name[i + 1] == closer:
-                        buf.append(name[i + 1])
-                        i += 2
-                        continue
-                    i += 1
-                    break
-                i += 1
-            continue
-        buf.append(ch)
+        elif ch == ".":
+            parts.append(name[start:i])
+            start = i + 1
         i += 1
-    parts.append("".join(buf))
+    parts.append(name[start:])
     return parts
 
 
