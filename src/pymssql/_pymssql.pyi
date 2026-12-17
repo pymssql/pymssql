@@ -242,7 +242,24 @@ class Connection(Generic[_Row]):
         ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
         tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
 
+        A ``DATE`` column accepts the full :class:`datetime.date` range.
+        Dates sent to character columns retain their ``YYYY-MM-DD`` format.
+        For :class:`datetime.datetime` values, ``DATETIME2`` columns receive
+        all six fractional digits, subject to the column's scale. ``DATETIME``
+        columns retain their native 1/300-second precision.
+
         A pymssql extension to the DB-API 2.0.
+
+        Warning:
+            Rows are validated as they are sent. With autocommit enabled, a
+            conversion error can leave earlier batches committed. The exception
+            does not report how many rows were inserted. Check the target table
+            before retrying to avoid duplicates.
+
+            A conversion error after rows have been sent can leave the connection
+            unusable. Close it and open a new one. Closing the connection rolls
+            back any uncommitted work, including earlier batches in the same
+            transaction.
 
         Args:
             table_name (str): The name of the target table.
@@ -250,14 +267,15 @@ class Connection(Generic[_Row]):
             column_ids (list[int]): The IDs of the target columns, one per value in
                 a row; the first column of a table has ID 1. When ``None``, the
                 n-th value goes to the n-th column.
-            batch_size (int): Commit the rows to the target table after every
-                *batch_size* rows.
+            batch_size (int): Number of rows per batch. With autocommit enabled,
+                each batch is committed separately.
             tablock (bool): Set the ``TABLOCK`` hint.
             check_constraints (bool): Set the ``CHECK_CONSTRAINTS`` hint.
             fire_triggers (bool): Set the ``FIRE_TRIGGERS`` hint.
 
         Raises:
             InterfaceError: The connection is closed.
+            TypeError: A date without a time targets a datetime column.
             ValueError: A row has more values than *column_ids*.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 

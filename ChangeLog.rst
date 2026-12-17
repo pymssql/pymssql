@@ -2,6 +2,39 @@ Recent Changes
 ==============
 
 
+Version 2.4.9 - unreleased
+==========================
+
+General
+-------
+
+- ``bulk_copy()`` and ``callproc()`` now accept ``datetime.date`` values
+  instead of raising ``TypeError``. ``bulk_copy()`` uses native DATE binding
+  for years 1 through 9999. Character columns keep dates in ``YYYY-MM-DD``
+  format. Passing a date without a time to a DATETIME, DATETIME2,
+  SMALLDATETIME or DATETIMEOFFSET column raises ``TypeError``.
+  With autocommit enabled, earlier batches may already be committed when
+  the error is raised.
+
+- ``bulk_copy()`` binds ``datetime.datetime`` values as native DATETIME2
+  for DATETIME2 columns, preserving microseconds when the column scale is
+  at least 6. DATETIME columns still use 1/300-second ticks.
+
+- Behaviour change: ``pymssql.output(datetime.datetime, value)`` with an
+  initial datetime now returns a ``datetime.datetime`` instead of a ``str``
+  for DATETIME output parameters.
+
+- Behaviour change: with no initial value, ``pymssql.output(datetime.date)``
+  now declares the parameter as DATE and returns a ``datetime.date`` instead
+  of a ``datetime.datetime``. If the procedure's output parameter is DATETIME,
+  the time part is lost; use ``pymssql.output(datetime.datetime)`` to keep it.
+  Below TDS 7.3, which has no DATE type, the parameter is still declared as
+  DATETIME and returns a ``datetime.datetime``.
+
+  With an initial date, ``pymssql.output(datetime.date, value)`` sends the
+  date as text and returns a ``str`` for both DATE and DATETIME parameters.
+
+
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
 
