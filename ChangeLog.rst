@@ -9,12 +9,20 @@ General
 -------
 
 - ``bulk_copy()`` and ``callproc()`` now accept ``datetime.date`` values
-  instead of raising ``TypeError``. ``bulk_copy()`` accepts dates before
-  1753-01-01 in character columns such as VARCHAR. It raises ``ValueError``
-  for these dates in date or time columns, or if the column type is unknown,
-  because FreeTDS can silently change the date. Use ``execute()`` instead.
-  With autocommit enabled, earlier batches can already be committed when
+  instead of raising ``TypeError``. ``bulk_copy()`` uses native DATE binding
+  for years 1 through 9999. Character columns keep dates in ``YYYY-MM-DD``
+  format. Passing a date without a time to a DATETIME, DATETIME2,
+  SMALLDATETIME or DATETIMEOFFSET column raises ``TypeError``.
+  With autocommit enabled, earlier batches may already be committed when
   the error is raised.
+
+- ``bulk_copy()`` binds ``datetime.datetime`` values as native DATETIME2
+  for DATETIME2 columns, preserving microseconds when the column scale is
+  at least 6. DATETIME columns still use 1/300-second ticks.
+
+- Behaviour change: ``pymssql.output(datetime.datetime, value)`` with an
+  initial datetime now returns a ``datetime.datetime`` instead of a ``str``
+  for DATETIME output parameters.
 
 - Behaviour change: with no initial value, ``pymssql.output(datetime.date)``
   now declares the parameter as DATE and returns a ``datetime.date`` instead

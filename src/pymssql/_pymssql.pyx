@@ -396,9 +396,11 @@ cdef class Connection:
         ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
         tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
 
-        :class:`datetime.date` values are sent as ``YYYY-MM-DD`` text. For dates
-        before 1753-01-01 in date or time columns, use :meth:`Cursor.execute`
-        instead. Character columns such as ``varchar`` accept earlier dates.
+        A ``DATE`` column accepts the full :class:`datetime.date` range.
+        Dates sent to character columns retain their ``YYYY-MM-DD`` format.
+        For :class:`datetime.datetime` values, ``DATETIME2`` columns receive
+        all six fractional digits, subject to the column's scale. ``DATETIME``
+        columns retain their native 1/300-second precision.
 
         A pymssql extension to the DB-API 2.0.
 
@@ -427,8 +429,8 @@ cdef class Connection:
 
         Raises:
             InterfaceError: The connection is closed.
-            ValueError: A row has more values than *column_ids*, or a date before
-                1753-01-01 targets a date or time column or an unknown column type.
+            TypeError: A date without a time targets a datetime column.
+            ValueError: A row has more values than *column_ids*.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 
         .. versionadded:: 2.2.0
@@ -436,7 +438,7 @@ cdef class Connection:
         cdef int batch_counter = 0
         cdef _mssql.MSSQLConnection conn = self._conn
         cdef object unicode_column_ids = set()
-        cdef object temporal_column_ids = None
+        cdef dict column_types = {}
         cdef object identity_column_ids = set()
         cdef object column_id
         cdef bint keep_identity = False
@@ -465,12 +467,7 @@ cdef class Connection:
             lookup_name
         )
         for column in conn:
-            # Keep the guard if no column metadata is available.
-            if temporal_column_ids is None:
-                temporal_column_ids = set()
-            if column['system_type_name'] in (None, 'date', 'datetime', 'datetime2',
-                                               'datetimeoffset', 'smalldatetime', 'time'):
-                temporal_column_ids.add(column['column_id'])
+            column_types[column['column_id']] = column['system_type_name']
             if column['system_type_name'] in ('nchar', 'ntext', 'nvarchar', 'xml'):
                 unicode_column_ids.add(column['column_id'])
             if column['is_identity']:
@@ -501,7 +498,7 @@ cdef class Connection:
                 conn.bcp_batch()
                 batch_counter = 0
 
-            conn.bcp_sendrow(element, column_ids, unicode_column_ids, temporal_column_ids)
+            conn.bcp_sendrow(element, column_ids, unicode_column_ids, column_types)
             batch_counter += 1
         conn.bcp_done()
 

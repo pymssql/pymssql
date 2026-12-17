@@ -349,6 +349,14 @@ class TestDateTimeConversion:
             assert type(retval[1]) is str
             assert retval[1] == expected
 
+    def test_datetime_output_callproc_with_initial_value(self):
+        with pymssqlconn() as conn, stored_proc(conn._conn, 'datetime') as proc_name:
+            value = datetime.datetime(2024, 6, 15, 12, 34, 56, 123000)
+            retval = conn.cursor().callproc(proc_name, (
+                value, pymssql.output(datetime.datetime, datetime.datetime(2000, 1, 1))))
+            assert type(retval[1]) is datetime.datetime
+            assert retval[1] == value
+
     def test_date_output_callproc_tds_7_2(self):
         with pymssqlconn(tds_version='7.2') as conn, stored_proc(conn._conn, 'date') as proc_name:
             retval = conn.cursor().callproc(proc_name, (

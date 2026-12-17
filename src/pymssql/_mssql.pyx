@@ -87,7 +87,7 @@ from libc.stdio cimport fprintf, snprintf, stderr, FILE
 from libc.string cimport strlen, strncpy, memcpy, memset
 
 from cpython cimport bool
-from cpython.mem cimport PyMem_Malloc, PyMem_Free
+from cpython.mem cimport PyMem_Calloc, PyMem_Malloc, PyMem_Free
 from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
 from cpython.tuple cimport PyTuple_New, PyTuple_SetItem
@@ -161,7 +161,41 @@ cdef bytes HOSTNAME = socket.gethostname().encode('utf-8')
 cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
 
-cdef object BCP_MIN_DATE = datetime.date(1753, 1, 1)
+cdef int SQL_DATETIME_EPOCH = datetime.date(1900, 1, 1).toordinal()
+
+cdef int _days_since_1900(object value) except? -1:
+    return value.toordinal() - SQL_DATETIME_EPOCH
+
+# FreeTDS uses DBDATETIMEALL for both DATE and DATETIME2 bulk values.
+cdef BYTE *_pack_bcp_date(object value, bint with_time) except NULL:
+    cdef int days = _days_since_1900(value)
+    cdef DBUBIGINT ticks = 0
+    cdef DBDATETIMEALL *dta
+    if with_time:
+        # 100 ns units since midnight; a day's ticks do not fit in 32 bits.
+        ticks = value.hour * 3600 + value.minute * 60 + value.second
+        ticks = ticks * 10000000 + value.microsecond * 10
+
+    dta = <DBDATETIMEALL *>PyMem_Calloc(1, sizeof(DBDATETIMEALL))
+    if dta == NULL:
+        raise MSSQLDriverException('Out of memory')
+    dta[0] = DBDATETIMEALL(
+        date=days,
+        time=ticks,
+        time_prec=7 if with_time else 0,
+        has_date=1,
+        has_time=with_time,
+        offset=0,
+        has_offset=0,
+    )
+    return <BYTE *>dta
+
+# DATETIME time as 1/300ths of a second since midnight, rounded the way
+# FreeTDS rounds a parsed datetime string.
+cdef int _datetime_ticks(int hour, int minute, int second, int microsecond) noexcept:
+    cdef int seconds = hour * 3600 + minute * 60 + second
+    cdef int millis = microsecond // 1000
+    return seconds * 300 + (millis * 300 + 150) // 1000
 
 # Store the module version
 #: See :data:`pymssql.__full_version__`.
@@ -1339,6 +1373,7 @@ cdef class MSSQLConnection:
         cdef char *strValue
         cdef char *tmp
         cdef BYTE *binValue
+        cdef DBDATETIME *dtValue
         cdef DBTYPEINFO decimal_type_info
 
         if (PYMSSQL_DEBUG == 1):
@@ -1410,12 +1445,11 @@ cdef class MSSQLConnection:
             return 0
 
         if dbtype[0] == SQLDATE:
-            if not isinstance(value, datetime.date):
+            # datetime is a subclass of date; binding one here would drop the time.
+            if isinstance(value, datetime.datetime) or not isinstance(value, datetime.date):
                 raise TypeError(f'value can only be a datetime.date, got {type(value)}')
             value = value.strftime(f'{value.year:04}-%m-%d').encode(self.charset)
             dbtype[0] = SQLCHAR
-            
-            # Allocate memory and copy the string value
             strValue = <char *>PyMem_Malloc(len(value) + 1)
             tmp = value
             strncpy(strValue, tmp, len(value) + 1)
@@ -1456,11 +1490,24 @@ cdef class MSSQLConnection:
             length[0] = len(value)
             return 0
 
-        if dbtype[0] in (SQLDATETIM4, SQLDATETIME):
+        if dbtype[0] == SQLDATETIME:
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
-            
-            # For bulk copy, convert to string representation 
+            dtValue = <DBDATETIME *>PyMem_Malloc(sizeof(DBDATETIME))
+            if dtValue == NULL:
+                raise MSSQLDriverException('Out of memory')
+            dtValue.dtdays = _days_since_1900(value)
+            dtValue.dttime = _datetime_ticks(
+                value.hour, value.minute, value.second, value.microsecond)
+            dbValue[0] = <BYTE *>dtValue
+            length[0] = -1
+            return 0
+
+        if dbtype[0] == SQLDATETIM4:
+            if not isinstance(value, datetime.datetime):
+                raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
+
+            # For bulk copy, convert to string representation
             # BCP expects datetime as string format
             microseconds = 0
             if type(value) in (datetime.datetime,):
@@ -2132,7 +2179,16 @@ cdef class MSSQLConnection:
 
         log("_mssql.MSSQLBCPContext.bcp_bind()")
 
-        self.convert_python_value(value, data, &column_db_type, &length)
+        if not is_none and column_db_type == SQLDATE:
+            if type(value) is not datetime.date:
+                raise TypeError(f'value can only be a datetime.date, got {type(value)}')
+            data[0] = _pack_bcp_date(value, False)
+        elif not is_none and column_db_type == SQLDATETIME2:
+            if not isinstance(value, datetime.datetime):
+                raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
+            data[0] = _pack_bcp_date(value, True)
+        else:
+            self.convert_python_value(value, data, &column_db_type, &length)
         if is_none:
             # It doesn't matter which vartype we choose here since we are passing NULL.
             rtc = bcp_bind(
@@ -2171,7 +2227,7 @@ cdef class MSSQLConnection:
             raise_MSSQLDatabaseException(self)
 
     cpdef bcp_sendrow(self, object element, object column_ids, object unicode_column_ids=None,
-                      object temporal_column_ids=None):
+                      object column_types=None):
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
 
         :meta private:
@@ -2185,6 +2241,7 @@ cdef class MSSQLConnection:
         cdef int is_none = -1
         cdef int column_id = -1
         cdef object bind_value
+        cdef object target_type
 
         log("_mssql.MSSQLBCPContext.bcp_sendrow()")
 
@@ -2207,20 +2264,27 @@ cdef class MSSQLConnection:
                         is_none = 1
                     else:
                         db_type = py2db_type(type(col_value), col_value)
-                        # FreeTDS can silently change early dates when converting
-                        # the text to a temporal type, but not when storing text.
-                        if (db_type == SQLDATE and col_value < BCP_MIN_DATE
-                                and (temporal_column_ids is None or column_id in temporal_column_ids)):
-                            raise ValueError(
-                                f"bulk_copy() does not support dates before 1753-01-01 "
-                                f"for column {column_id}, got {col_value!r}")
                         bind_value = col_value
+                        if db_type == SQLDATE and column_types is not None:
+                            target_type = column_types.get(column_id)
+                            if target_type in ('datetime', 'datetime2', 'datetimeoffset', 'smalldatetime'):
+                                raise TypeError(
+                                    f"bulk_copy() requires a datetime.datetime for column {column_id}, "
+                                    f"got {col_value!r}")
+                            if target_type in ('char', 'varchar', 'text', 'nchar', 'nvarchar', 'ntext'):
+                                # FreeTDS formats native DATE values using the client locale.
+                                bind_value = col_value.isoformat()
+                                db_type = SQLVARCHAR
+                        elif (db_type == SQLDATETIME and column_types is not None
+                              and column_types.get(column_id) == 'datetime2'):
+                            # Binding as DATETIME first would round to 1/300 second.
+                            db_type = SQLDATETIME2
                         if (self.encode_utf16
                                 and unicode_column_ids is not None
                                 and column_id in unicode_column_ids
-                                and isinstance(col_value, unicode)):
+                                and isinstance(bind_value, unicode)):
                             log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
-                            bind_value = col_value.encode('utf-16le')
+                            bind_value = bind_value.encode('utf-16le')
                         is_none = 0
                     self.bcp_bind(bind_value, is_none, db_type, column_id, &datas[idx])
                 rtc = bcp_sendrow(dbproc)
