@@ -9,7 +9,8 @@ import uuid
 
 import pytest
 
-from pymssql import _mssql
+import pymssql
+from pymssql import _mssql, _pymssql
 from tests.helpers import drop_table, pymssqlconn
 
 
@@ -255,6 +256,48 @@ class Test_1021(unittest.TestCase):
     def test_bytes_temp_table(self):
         self.assert_temp_table_contents("#temp_1021_bytes", self.rows, b"#temp_1021_bytes")
 
+    def test_schema_qualified_temp_table(self):
+        self.assert_temp_table_contents("dbo.#temp_1021_schema", self.rows)
+
+    def test_quoted_temp_table(self):
+        self.assert_temp_table_contents('"#temp_1021_quoted"', self.rows)
+
+    def test_quoted_schema_qualified_temp_table(self):
+        self.assert_temp_table_contents('"dbo"."#temp_1021_quoted_schema"', self.rows)
+
+    def test_bracketed_schema_qualified_temp_table(self):
+        self.assert_temp_table_contents("[dbo].[#temp_1021_bracket_schema]", self.rows)
+
+    def test_schema_qualified_copy_name(self):
+        self.assert_temp_table_contents("#temp_1021_schema_copy", self.rows, "dbo.#temp_1021_schema_copy")
+
+    def test_quoted_copy_name(self):
+        self.assert_temp_table_contents("#temp_1021_quoted_copy", self.rows, '"#temp_1021_quoted_copy"')
+
+    def test_quoted_schema_copy_name(self):
+        self.assert_temp_table_contents("#temp_1021_both_copy", self.rows, '"dbo"."#temp_1021_both_copy"')
+
+    def test_schema_qualified_global_temp_table(self):
+        suffix = uuid.uuid4().hex[:8]
+        self.assert_temp_table_contents(f"dbo.##temp_1021_schema_{suffix}", self.rows)
+
+    def test_quoted_global_temp_table(self):
+        suffix = uuid.uuid4().hex[:8]
+        self.assert_temp_table_contents(f'"##temp_1021_quoted_{suffix}"', self.rows)
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_other_database():
+    with pymssqlconn() as conn:
+        database = conn._conn.execute_scalar("SELECT QUOTENAME(DB_NAME())")
+        table = f"{database}.dbo.test_bulk_copy_other_db"
+        conn._conn.execute_non_query(f"CREATE TABLE {table} (id INT IDENTITY, name NVARCHAR(50))")
+        conn._conn.execute_non_query("USE master")
+        rows = [(1000, "Привет")]
+        conn.bulk_copy(table, rows)
+        conn._conn.execute_query(f"SELECT id, name FROM {table}")
+        assert [(row['id'], row['name']) for row in conn._conn] == rows
+
 
 @pytest.mark.mssql_server_required
 class Test_814(unittest.TestCase):
@@ -320,6 +363,9 @@ class Test_814_temp(unittest.TestCase):
 
     def test_global_temp(self):
         self._roundtrip(f"##test_814_{uuid.uuid4().hex[:8]}")
+
+    def test_quoted_schema_qualified(self):
+        self._roundtrip('"dbo"."#test_814_quoted"')
 
 
 @pytest.mark.mssql_server_required
@@ -421,3 +467,127 @@ class TestEmptyValues(unittest.TestCase):
     def test_mixed_binary(self):
         values = [b"\x00\x01", b"", None, b"\x00", b""]
         assert self.roundtrip("VARBINARY(10) NULL", values) == values
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("column_ids", [None, [4, 3, 2, 1]])
+def test_bulk_copy_hidden_period_columns(column_ids):
+    with pymssqlconn() as conn:
+        if conn._conn.execute_scalar("SELECT COL_LENGTH('sys.columns', 'is_hidden')") is None:
+            pytest.skip("hidden period columns require SQL Server 2016 or later")
+        conn._conn.execute_non_query("""
+            CREATE TABLE lookup_hidden (
+                id INT IDENTITY PRIMARY KEY,
+                valid_from DATETIME2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL,
+                valid_to DATETIME2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL,
+                name NVARCHAR(50) NOT NULL,
+                recorded_at DATETIME2 NOT NULL,
+                trade_date DATE NOT NULL,
+                PERIOD FOR SYSTEM_TIME (valid_from, valid_to)
+            ) WITH (SYSTEM_VERSIONING = ON)
+        """)
+        # name is column_id 4 but BCP position 2. Encoding position 4 as
+        # Unicode instead corrupts both the name and the date sent as text.
+        recorded_at = datetime.datetime(2024, 2, 29, 12, 34, 56)
+        row = (1000, "Привет", recorded_at, "20240229")
+        conn.bulk_copy("lookup_hidden", [row[::-1] if column_ids else row], column_ids)
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT * FROM lookup_hidden WHERE valid_from < valid_to")
+            assert cursor.fetchall() == [(1000, "Привет", recorded_at, recorded_at.date())]
+
+
+DESCRIBE_FUNCTION = "dm_exec_describe_first_result_set"
+
+
+@pytest.mark.mssql_server_required
+class TestColumnLookup:
+    """bulk_copy() finds Unicode and identity columns however the table is named.
+
+    Runs with the lookup for SQL Server 2012 and later and with the one for older
+    servers, which is selected by looking for a function that does not exist.
+    """
+    rows = [(1000, "Привет"), (1001, "Ä")]
+
+    @pytest.fixture(params=["describe", "sys_columns"])
+    def lookup(self, request, monkeypatch):
+        sql = _pymssql._BULK_COPY_COLUMNS_SQL
+        assert DESCRIBE_FUNCTION in sql
+        if request.param == "sys_columns":
+            monkeypatch.setattr(_pymssql, "_BULK_COPY_COLUMNS_SQL",
+                                sql.replace(DESCRIBE_FUNCTION, "no_such_function"))
+        return request.param
+
+    @pytest.fixture
+    def conn(self, lookup):
+        # Tables and schemas are rolled back on close.
+        with pymssqlconn() as conn:
+            if lookup == "describe" and conn._conn.execute_scalar(
+                    "SELECT OBJECT_ID(%s)", f"sys.{DESCRIBE_FUNCTION}") is None:
+                pytest.skip("needs SQL Server 2012 or later")
+            yield conn
+
+    def check(self, conn, create_name, copy_name=None, column_ids=None):
+        conn.bulk_copy(copy_name or create_name, self.rows, column_ids)
+        conn._conn.execute_query(f"SELECT id, name FROM {create_name} ORDER BY id")
+        assert [(row['id'], row['name']) for row in conn._conn] == self.rows
+
+    def create(self, conn, name):
+        conn._conn.execute_non_query(f"CREATE TABLE {name} (id INT IDENTITY, name NVARCHAR(50))")
+
+    @pytest.mark.parametrize("name", [
+        "#lookup", "[#lookup]", '"#lookup"', "dbo.#lookup", '"dbo"."#lookup"',
+        "tempdb..#lookup", "tempdb.dbo.[#lookup]", b"dbo.#lookup",
+    ])
+    def test_temp_table(self, conn, name):
+        self.create(conn, "#lookup")
+        self.check(conn, "#lookup", name)
+
+    def test_delimiters_in_name(self, conn):
+        self.create(conn, "[#lookup]].x]")
+        self.check(conn, "[#lookup]].x]", 'dbo."#lookup].x"')
+
+    def test_other_schema(self, conn):
+        conn._conn.execute_non_query("CREATE SCHEMA lookup_schema")
+        for name in ("lookup_schema.orders", "lookup_schema.#orders"):
+            self.create(conn, name)
+            self.check(conn, name)
+
+    @pytest.mark.parametrize("table, name", [
+        ("#lookup", " #lookup "),
+        ("#lookup", "dbo . #lookup"),
+        ("#lookup", "dbo. [#lookup] "),
+        ("dbo.lookup_spaces", "dbo . lookup_spaces"),
+    ])
+    def test_spaces(self, conn, lookup, table, name):
+        self.create(conn, table)
+        if lookup == "describe":
+            self.check(conn, table, name)
+        else:
+            # OBJECT_ID() does not accept these names.
+            with pytest.raises(pymssql.ProgrammingError, match="Cannot determine the columns"):
+                conn.bulk_copy(name, self.rows)
+            assert conn._conn.execute_scalar(f"SELECT COUNT(*) FROM {table}") == 0
+
+    def test_placeholders_in_database_name(self, conn):
+        if conn._conn.execute_scalar("SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'CREATE ANY DATABASE')") == 0:
+            pytest.skip("requires CREATE ANY DATABASE permission")
+
+        conn.autocommit(True)
+        database = f"[pymssql_test_{uuid.uuid4().hex[:8]}.%d%s]"
+        conn._conn.execute_non_query(f"CREATE DATABASE {database}")
+        try:
+            self.create(conn, f"{database}.dbo.orders")
+            self.check(conn, f"{database}.dbo.orders")
+        finally:
+            conn._conn.execute_non_query(f"DROP DATABASE {database}")
+
+    @pytest.mark.parametrize("column_ids", [None, [1, 2]])
+    def test_dropped_column(self, conn, column_ids):
+        conn._conn.execute_non_query(
+            "CREATE TABLE lookup_dropped (junk INT, id INT IDENTITY, name NVARCHAR(50))")
+        conn._conn.execute_non_query("ALTER TABLE lookup_dropped DROP COLUMN junk")
+        self.check(conn, "lookup_dropped", column_ids=column_ids)
+
+    def test_missing_table(self, conn):
+        with pytest.raises(_mssql.MSSQLDatabaseException, match="Invalid object name"):
+            conn.bulk_copy("no_such_table", self.rows)

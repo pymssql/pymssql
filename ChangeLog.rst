@@ -152,6 +152,21 @@ General
 - bulk_copy(): store empty strings and empty binary values as empty instead of
   NULL
 
+- ``bulk_copy()`` lets the server resolve the table name when it looks up
+  Unicode and identity columns. The lookup used to find nothing, without an
+  error, for names such as ``dbo.#t``, ``"#t"`` and ``dbo . orders``, and for
+  tables in another database (``otherdb.dbo.orders``). Text in Unicode columns
+  was then garbled and identity values were not kept (follow-up to #1021).
+
+- ``bulk_copy()`` no longer garbles text in Unicode columns that follow a
+  dropped column.
+
+- ``bulk_copy()`` raises ``ProgrammingError`` if it cannot determine the
+  columns of the table. On SQL Server versions before 2012, names with
+  spaces around the dots (e.g. ``dbo . orders``) now raise this error.
+  Previously, the copy could succeed but store incorrect data. Use
+  ``dbo.orders`` instead.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
