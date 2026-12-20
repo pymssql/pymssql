@@ -267,6 +267,16 @@ db-lib.
             for row in cursor:
                 print("ID=%d, Name=%s" % (row['id'], row['name']))
 
+.. note::
+
+    ``callproc()`` sends an empty string (``''``) or empty binary value (``b''``) as
+    NULL. This is a limitation of the FreeTDS function it uses. To send an empty string,
+    call the procedure with ``execute()``::
+
+        cursor.execute('EXEC FindPerson %s', ('',))
+
+    For an empty binary value, pass ``bytearray()`` to ``execute()`` instead of ``b''``.
+
 Using pymssql with cooperative multi-tasking systems
 ====================================================
 
