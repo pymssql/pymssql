@@ -261,6 +261,17 @@ def _timed_query(connection):
     return time.monotonic() - started
 
 
+@pytest.mark.timeout(30, method="thread")
+def test_query_timeout_when_server_stops_answering():
+    """The query timeout also works when the server goes silent (#821)."""
+    with _TdsStub() as server:
+        connection = _stub_connect(server, timeout=1)
+        try:
+            assert _timed_query(connection) < 3
+        finally:
+            connection.close()
+
+
 @pytest.mark.slow
 @pytest.mark.timeout(60)
 def test_query_timeout_is_per_connection():
