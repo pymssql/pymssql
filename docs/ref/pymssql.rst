@@ -74,6 +74,26 @@ Functions
    :special-members: __iter__, __next__
    :exclude-members: getrow
 
+Type codes
+----------
+
+The second item of each column in :attr:`.Cursor.description` is a type code. Compare
+it with the type objects of the module, for example
+``cursor.description[0][1] == pymssql.NUMBER``.
+
+====  ====================  =================================================================================
+Code  Type object           SQL Server types
+====  ====================  =================================================================================
+1     ``pymssql.STRING``    ``char``, ``varchar``, ``text``, ``nchar``, ``nvarchar``, ``ntext``, ``xml``
+2     ``pymssql.BINARY``    ``binary``, ``varbinary``, ``image``, ``timestamp`` and all types not listed here
+3     ``pymssql.NUMBER``    ``bit``, ``tinyint``, ``smallint``, ``int``, ``bigint``, ``real``, ``float``
+4     ``pymssql.DATETIME``  ``datetime``, ``smalldatetime``
+5     ``pymssql.DECIMAL``   ``decimal``, ``numeric``, ``money``, ``smallmoney``
+====  ====================  =================================================================================
+
+``date``, ``time``, ``datetime2`` and ``datetimeoffset`` columns have the type code
+of ``pymssql.BINARY``, not of ``pymssql.DATETIME``.
+
 ``output`` class
 ================
 
