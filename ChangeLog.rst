@@ -2,6 +2,24 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+General
+-------
+
+- Server error messages are ``str``, decoded with the connection charset
+  (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
+  ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.
+  ``MSSQLDatabaseException.message`` no longer shows the text as ``b'...'``.
+  ``srvname`` and ``procname`` keep their values: they used to point into
+  buffers of the connection, which later messages overwrite and ``close()``
+  frees.
+
+  Compatibility note: these values used to be ``bytes``. Remove any
+  ``.decode()`` calls on them.
+
+
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
 

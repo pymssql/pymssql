@@ -242,7 +242,7 @@ def test_concurrent_errors_reach_their_own_connection():
                     try:
                         mssql.execute_non_query('RAISERROR(%s, 16, 1)', (tag,))
                     except _mssql.MSSQLDatabaseException as exc:
-                        text = exc.text.decode('utf-8', 'replace')
+                        text = exc.text
                         tags = set(re.findall(r'conn-\d+', text))
                         if tags != {tag}:
                             problems.append((tag, text))

@@ -300,12 +300,12 @@ cdef class MSSQLDatabaseException(MSSQLException):
     cdef readonly int state
     #: int: The line number in the batch or procedure that caused the error.
     cdef readonly int line
-    #: bytes: The error message, as returned by *SQL Server*.
-    cdef readonly char *text
-    #: bytes: The name of the server that reported the error.
-    cdef readonly char *srvname
-    #: bytes: The name of the stored procedure that caused the error, or empty.
-    cdef readonly char *procname
+    #: str: The error message, as returned by *SQL Server*.
+    cdef readonly str text
+    #: str: The name of the server that reported the error.
+    cdef readonly str srvname
+    #: str: The name of the stored procedure that caused the error, or empty.
+    cdef readonly str procname
 
     property message:
         """str: The error message with its details, formatted for display.
@@ -2556,15 +2556,24 @@ cdef int maybe_raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
 
     return raise_MSSQLDatabaseException(conn)
 
+cdef str decode_msg(MSSQLConnection conn, const char *msg):
+    # FreeTDS hands over messages in the client character set.
+    cdef bytes raw = msg
+    charset = (conn.charset if conn is not None else None) or 'utf-8'
+    try:
+        return raw.decode(charset, 'replace')
+    except LookupError:
+        return raw.decode('utf-8', 'replace')
+
 cdef int raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
-    error_msg = get_last_msg_str(conn)
+    error_msg = decode_msg(conn, get_last_msg_str(conn))
     if len(error_msg) == 0:
-        error_msg = b"Unknown error"
+        error_msg = "Unknown error"
 
     ex = MSSQLDatabaseException((get_last_msg_no(conn), error_msg))
     (<MSSQLDatabaseException>ex).text = error_msg
-    (<MSSQLDatabaseException>ex).srvname = get_last_msg_srv(conn)
-    (<MSSQLDatabaseException>ex).procname = get_last_msg_proc(conn)
+    (<MSSQLDatabaseException>ex).srvname = decode_msg(conn, get_last_msg_srv(conn))
+    (<MSSQLDatabaseException>ex).procname = decode_msg(conn, get_last_msg_proc(conn))
     (<MSSQLDatabaseException>ex).number = get_last_msg_no(conn)
     (<MSSQLDatabaseException>ex).severity = get_last_msg_severity(conn)
     (<MSSQLDatabaseException>ex).state = get_last_msg_state(conn)
