@@ -183,6 +183,67 @@ frees you from having to explicitly close cursors and connections.
     The context manager personality of connections and cursor is a pymssql
     extension to the DB-API.
 
+Dates and times as query parameters
+===================================
+
+``execute()`` does not send a date or time to the server as a typed value. It writes
+the value into the SQL as a quoted string:
+
+=================================================  ==========================================
+Python value                                       Text in the SQL
+=================================================  ==========================================
+``datetime`` without a time zone                   ``'2024-03-29 01:02:03.123'``
+``datetime`` with a UTC offset of zero             ``'2024-03-29 01:02:03.123'``
+``datetime`` with any other UTC offset             ``'2024-03-29 01:02:03.123145-05:00'``
+``date``                                           ``'2024-03-29'``
+``time``                                           ``'01:02:03.123145'``
+=================================================  ==========================================
+
+The first two are sent with microseconds if the connection was opened with
+``use_datetime2=True`` or the value is a ``pymssql.datetime2``.
+
+SQL Server then converts the string to the type it is used with: the type of the column
+it is inserted into, or of the column or expression it is compared with. The result
+depends on that type:
+
+==================================  =======================================================
+Type                                What happens to ``'2024-03-29 01:02:03.123145-05:00'``
+==================================  =======================================================
+``DATETIMEOFFSET``                  The time and the offset are kept.
+``DATETIME2``, ``DATE``, ``TIME``   The offset is ignored, the clock time is not changed.
+``DATETIME``, ``SMALLDATETIME``     The conversion fails, with error 241 or 295.
+==================================  =======================================================
+
+A string without an offset gets the offset ``+00:00`` when it is converted to
+``DATETIMEOFFSET``.
+
+``GETDATE()`` returns a ``DATETIME``, so comparing it with a value that is sent with an
+offset fails. Use ``SYSDATETIMEOFFSET()``, which has an offset::
+
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    value = datetime(2024, 3, 29, 1, 2, 3, tzinfo=ZoneInfo('America/Chicago'))
+
+    cursor.execute('SELECT 1 WHERE %s < GETDATE()', (value,))            # error 241
+    cursor.execute('SELECT 1 WHERE %s < SYSDATETIMEOFFSET()', (value,))  # works
+
+A ``DATETIME`` column does not store a time zone, so only your application knows which
+one its values are in. Convert the value to that zone and remove the time zone. For a
+column that holds UTC times::
+
+    from datetime import timezone
+
+    utc_value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    cursor.execute('SELECT * FROM orders WHERE created < %s', (utc_value,))
+
+.. warning::
+
+    ``CAST(%s AS DATETIMEOFFSET)`` avoids the error, but changes the comparison. SQL
+    Server treats a value of a type without an offset as UTC when it compares it with a
+    ``DATETIMEOFFSET``. If the column holds local times, the query finds the wrong rows
+    without any error.
+
 Calling stored procedures
 =========================
 

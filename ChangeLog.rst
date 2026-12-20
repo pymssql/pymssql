@@ -37,6 +37,14 @@ General
 - ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
   the tests.
 
+- Document how date and time query parameters are sent and converted (#889).
+
+  Compatibility note: since 2.4.8 the UTC offset of ``zoneinfo`` zones is sent,
+  so using such a datetime with a DATETIME or SMALLDATETIME column fails with
+  error 241 or 295. The offset used to be lost for some zones, and the query
+  worked. Convert the value to the time zone of the column and remove its
+  ``tzinfo``.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
