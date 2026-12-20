@@ -177,6 +177,40 @@ cdef class output:
         self._type = param_type
         self._value = value
 
+
+# Describes the columns of a bulk_copy() target. Both branches number columns by
+# position, as BCP does; sys.columns.column_id has gaps after a column is dropped.
+_BULK_COPY_COLUMNS_SQL = """
+DECLARE @name nvarchar(max), @sql nvarchar(max), @tbl sysname, @db sysname;
+SET @name = %s;
+IF OBJECT_ID(N'sys.dm_exec_describe_first_result_set') IS NOT NULL
+BEGIN
+    -- The server resolves the name as in any SELECT, which is not executed.
+    SET @name = N'SELECT * FROM ' + @name;
+    SET @sql = N'SELECT column_ordinal AS position, is_identity_column AS is_identity,
+        CASE WHEN TYPE_NAME(system_type_id) IN (N''nchar'', N''ntext'', N''nvarchar'', N''xml'')
+             THEN 1 ELSE 0 END AS is_unicode
+    FROM sys.dm_exec_describe_first_result_set(@name, NULL, 0)
+    WHERE system_type_id IS NOT NULL';
+END
+ELSE
+BEGIN
+    -- Before SQL Server 2012. sys.columns covers one database only, and
+    -- OBJECT_ID('#t') is NULL outside tempdb.
+    SET @tbl = PARSENAME(@name, 1);
+    SET @db = PARSENAME(@name, 3);
+    IF LEFT(@tbl, 1) = N'#'
+        SELECT @db = N'tempdb', @name = N'tempdb..' + QUOTENAME(@tbl);
+    SET @sql = N'SELECT ROW_NUMBER() OVER (ORDER BY column_id) AS position, is_identity,
+        CASE WHEN TYPE_NAME(system_type_id) IN (N''nchar'', N''ntext'', N''nvarchar'', N''xml'')
+             THEN 1 ELSE 0 END AS is_unicode
+    FROM ' + ISNULL(QUOTENAME(@db) + N'.', N'') + N'sys.columns
+    WHERE object_id = OBJECT_ID(@name)';
+END
+EXEC sp_executesql @sql, N'@name nvarchar(max)', @name;
+"""
+
+
 ######################
 ## Connection class ##
 ######################
@@ -413,17 +447,20 @@ cdef class Connection:
 
         Identity columns keep the values you send (``BCPKEEPIDENTITY``) when they
         are among the target columns. :class:`str` values for ``nchar``,
-        ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
-        tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
+        ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode.
+        *table_name* can be quoted or qualified and can name a temporary table or a
+        table in another database (``#t``, ``dbo.#t``, ``"#t"``,
+        ``otherdb.dbo.orders``). Double-quoted identifiers require
+        ``QUOTED_IDENTIFIER ON`` (the pymssql default).
 
         A pymssql extension to the DB-API 2.0.
 
         Args:
             table_name (str): The name of the target table.
             elements (Iterable[tuple]): The rows to insert.
-            column_ids (list[int]): The IDs of the target columns, one per value in
-                a row; the first column of a table has ID 1. When ``None``, the
-                n-th value goes to the n-th column.
+            column_ids (list[int]): 1-based positions in ``SELECT *`` order
+                (hidden columns excluded), one per value in a row. When ``None``,
+                the n-th value goes to the n-th visible column.
             batch_size (int): Commit the rows to the target table after every
                 *batch_size* rows.
             tablock (bool): Set the ``TABLOCK`` hint.
@@ -433,6 +470,7 @@ cdef class Connection:
         Raises:
             InterfaceError: The connection is closed.
             ValueError: A row has more values than *column_ids*.
+            ProgrammingError: The columns of the table cannot be determined.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 
         .. versionadded:: 2.2.0
@@ -444,34 +482,28 @@ cdef class Connection:
         cdef object column_id
         cdef bint keep_identity = False
         cdef object lookup_name = table_name
-        cdef object name_head
-        cdef str columns_view = "sys.columns"
+        cdef bint found_columns = False
 
         if isinstance(lookup_name, bytes):
             lookup_name = lookup_name.decode(conn._input_charset or conn.charset or 'utf-8')
-        # sys.columns only covers the current database, and OBJECT_ID('#t') is
-        # NULL outside tempdb, so temp tables must be looked up in tempdb.
-        # Also handle [#t], tempdb..#t, and bytes names.
-        name_head = lookup_name.lstrip('[').lower()
-        if name_head.startswith('#'):
-            columns_view = "tempdb.sys.columns"
-            lookup_name = "tempdb.." + lookup_name
-        elif name_head.startswith(('tempdb.', 'tempdb]')):
-            columns_view = "tempdb.sys.columns"
 
-        conn.execute_query(
-            "SELECT column_id, TYPE_NAME(system_type_id) AS system_type_name, is_identity "
-            f"FROM {columns_view} "
-            "WHERE object_id = OBJECT_ID(%s)",
-            lookup_name
-        )
+        conn.execute_query(_BULK_COPY_COLUMNS_SQL, lookup_name)
         for column in conn:
-            if column['system_type_name'] in ('nchar', 'ntext', 'nvarchar', 'xml'):
-                unicode_column_ids.add(column['column_id'])
+            found_columns = True
+            if column['is_unicode']:
+                unicode_column_ids.add(column['position'])
             if column['is_identity']:
-                identity_column_ids.add(column['column_id'])
+                identity_column_ids.add(column['position'])
+        # After an empty result the end of the batch is still unread, and
+        # bcp_init() would fail with "results pending".
+        while conn.nextresult():
+            pass
 
         conn.bcp_init(table_name)
+        if not found_columns:
+            # The table exists. Without its column types the data could be
+            # stored wrong without an error.
+            raise ProgrammingError(f"Cannot determine the columns of table {table_name!r}")
 
         if column_ids is None:
             keep_identity = bool(identity_column_ids)

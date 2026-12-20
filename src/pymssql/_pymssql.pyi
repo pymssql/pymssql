@@ -252,17 +252,20 @@ class Connection(Generic[_Row]):
 
         Identity columns keep the values you send (``BCPKEEPIDENTITY``) when they
         are among the target columns. :class:`str` values for ``nchar``,
-        ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode. Temporary
-        tables (``#t``, ``[#t]``, ``tempdb..#t``) are supported.
+        ``nvarchar``, ``ntext`` and ``xml`` columns are sent as Unicode.
+        *table_name* can be quoted or qualified and can name a temporary table or a
+        table in another database (``#t``, ``dbo.#t``, ``"#t"``,
+        ``otherdb.dbo.orders``). Double-quoted identifiers require
+        ``QUOTED_IDENTIFIER ON`` (the pymssql default).
 
         A pymssql extension to the DB-API 2.0.
 
         Args:
             table_name (str): The name of the target table.
             elements (Iterable[tuple]): The rows to insert.
-            column_ids (list[int]): The IDs of the target columns, one per value in
-                a row; the first column of a table has ID 1. When ``None``, the
-                n-th value goes to the n-th column.
+            column_ids (list[int]): 1-based positions in ``SELECT *`` order
+                (hidden columns excluded), one per value in a row. When ``None``,
+                the n-th value goes to the n-th visible column.
             batch_size (int): Commit the rows to the target table after every
                 *batch_size* rows.
             tablock (bool): Set the ``TABLOCK`` hint.
@@ -272,6 +275,7 @@ class Connection(Generic[_Row]):
         Raises:
             InterfaceError: The connection is closed.
             ValueError: A row has more values than *column_ids*.
+            ProgrammingError: The columns of the table cannot be determined.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 
         .. versionadded:: 2.2.0
