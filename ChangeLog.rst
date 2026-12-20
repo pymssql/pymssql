@@ -19,6 +19,13 @@ General
   Compatibility note: these values used to be ``bytes``. Remove any
   ``.decode()`` calls on them.
 
+- The user name and password are encoded in the client character set given to
+  FreeTDS. A password with a character such as ``§`` failed to log in when that
+  was not UTF-8 (#626).
+
+- An empty ``charset`` means ``UTF-8``. Every query used to fail on such a
+  connection.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

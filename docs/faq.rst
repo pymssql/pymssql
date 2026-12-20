@@ -224,6 +224,9 @@ This is a solved FreeTDS problem but you need to be using FreeTDS 0.95 or newer,
 if you are stuck with 0.91 then keep in mind this limitation, even when you can
 get usernames, passwords longer than 30 to work on tsql.
 
+TDS 4.2 itself limits them to 30 characters. With ``tds_version='4.2'`` a longer
+password fails with error 18456, ``Login failed for user``; use TDS 7.0 or newer.
+
 Error in stored procedure does not throw Python exception
 =========================================================
 

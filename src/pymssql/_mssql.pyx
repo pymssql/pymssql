@@ -682,7 +682,8 @@ cdef class MSSQLConnection:
             * ``'SQLHOST:5000'`` -- the same as above
         user (str): Database user to connect as.
         password (str): The user's password.
-        charset (str): Character set name to set for the connection.
+        charset (str): Character set name to set for the connection. An empty
+            value means ``UTF-8``.
         database (str): The database to use after connecting. By default SQL Server
             selects the default database of the login.
         appname (str): The application name to use for the connection. Defaults
@@ -994,20 +995,6 @@ cdef class MSSQLConnection:
         cdef char *appname_cstr = appname_bytes
         DBSETLAPP(login, appname_cstr)
 
-        cdef bytes user_bytes
-        cdef char *user_cstr = NULL
-        if user is not None:
-            user_bytes = user.encode('utf-8')
-            user_cstr = user_bytes
-            DBSETLUSER(login, user_cstr)
-
-        cdef bytes password_bytes
-        cdef char *password_cstr = NULL
-        if password is not None:
-            password_bytes = password.encode('utf-8')
-            password_cstr = password_bytes
-            DBSETLPWD(login, password_cstr)
-
         if tds_version is not None:
             DBSETLVERSION(login, _tds_ver_str_to_constant(tds_version))
 
@@ -1028,19 +1015,36 @@ cdef class MSSQLConnection:
 
         cdef bytes charset_bytes
         cdef char *_charset
-        # Set the character set name
-        if charset:
-            if not self.encode_utf16:
-                # FreeTDS can convert only what the client character set can
-                # represent, so always use UTF-8. The requested one is still
-                # used to decode bytes passed by the application.
-                if charset.upper() != 'UTF-8':
-                    self._input_charset = charset
-                charset = 'UTF-8'
-            charset_bytes = charset.encode('utf-8')
-            _charset = charset_bytes
-            strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
-            DBSETLCHARSET(login, self._charset)
+        # Set the character set name. Without one FreeTDS would use the one of
+        # freetds.conf or the locale, which the strings below are not encoded in.
+        charset = charset or 'UTF-8'
+        if not self.encode_utf16:
+            # FreeTDS can convert only what the client character set can
+            # represent, so always use UTF-8. The requested one is still
+            # used to decode bytes passed by the application.
+            if charset.upper() != 'UTF-8':
+                self._input_charset = charset
+            charset = 'UTF-8'
+        charset_bytes = charset.encode('utf-8')
+        _charset = charset_bytes
+        strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
+        DBSETLCHARSET(login, self._charset)
+
+        # FreeTDS converts the user name and password from the client
+        # character set, so encode them in it (#626).
+        cdef bytes user_bytes
+        cdef char *user_cstr = NULL
+        if user is not None:
+            user_bytes = user.encode(charset)
+            user_cstr = user_bytes
+            DBSETLUSER(login, user_cstr)
+
+        cdef bytes password_bytes
+        cdef char *password_cstr = NULL
+        if password is not None:
+            password_bytes = password.encode(charset)
+            password_cstr = password_bytes
+            DBSETLPWD(login, password_cstr)
 
         # For Python 3, we need to convert unicode to byte strings
         cdef bytes dbname_bytes

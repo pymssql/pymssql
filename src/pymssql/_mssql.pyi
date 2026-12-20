@@ -211,7 +211,8 @@ class MSSQLConnection:
             * ``'SQLHOST:5000'`` -- the same as above
         user (str): Database user to connect as.
         password (str): The user's password.
-        charset (str): Character set name to set for the connection.
+        charset (str): Character set name to set for the connection. An empty
+            value means ``UTF-8``.
         database (str): The database to use after connecting. By default SQL Server
             selects the default database of the login.
         appname (str): The application name to use for the connection. Defaults
