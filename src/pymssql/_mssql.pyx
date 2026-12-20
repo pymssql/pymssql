@@ -67,6 +67,7 @@ import sys
 import socket
 import decimal
 import binascii
+import codecs
 import datetime
 import ipaddress
 import operator
@@ -3018,8 +3019,35 @@ cdef _quote_data(data, use_datetime2=False, charset='utf8'):
 
     return ( _quote_simple_value(data, use_datetime2, charset), )
 
-_re_pos_param = re.compile(br'(%([sd]))')
-_re_name_param = re.compile(br'(%\(([^\)]+)\)(?:[sd]))')
+# Text in which a placeholder is not replaced: string literals, quoted names and
+# comments. An unterminated one extends to the end of the query. '' in a literal
+# reads as two adjacent literals. There are no repeated groups over single
+# characters, as they take much memory for long literals. Nested comments, which
+# T-SQL allows, are not recognized.
+_PROTECTED_SQL = (
+    r"'[^']*(?:'|\Z)"
+    r'|"[^"]*(?:"|\Z)'
+    r'|\[[^\]]*(?:\]\][^\]]*)*(?:\]|\Z)'
+    r'|--[^\r\n]*'
+    r'|/\*.*?(?:\*/|\Z)'
+)
+# Group 1 is the placeholder, None for protected text; group 2 of the name
+# patterns is the key. The str patterns are for client charsets such as CP932,
+# where a part of a character can have the value of a quote or bracket.
+_POS_PARAM = _PROTECTED_SQL + r'|(%[sd])'
+_NAME_PARAM = _PROTECTED_SQL + r'|(%\(([^\)]+)\)[sd])'
+_re_pos_param = re.compile(_POS_PARAM.encode('ascii'), re.DOTALL)
+_re_name_param = re.compile(_NAME_PARAM.encode('ascii'), re.DOTALL)
+_re_pos_param_str = re.compile(_POS_PARAM, re.DOTALL)
+_re_name_param_str = re.compile(_NAME_PARAM, re.DOTALL)
+_re_pos_placeholder = re.compile(br'%[sd]')
+_re_name_placeholder = re.compile(br'%\(([^\)]+)\)[sd]')
+
+cdef bytes _query_bytes(piece, charset):
+    """Return a piece of a query, which is bytes or text, as bytes."""
+    if isinstance(piece, bytes):
+        return piece
+    return piece.encode(charset, 'surrogateescape')
 
 cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8'):
 
@@ -3033,62 +3061,62 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
 
     quoted = _quote_data(params, use_datetime2, charset)
 
-    if isinstance(params, dict):
-        """ assume name based substitutions """
-        offset = 0
-        for match in _re_name_param.finditer(toformat):
-            param_key = match.group(2).decode(charset)
+    # Copy the query piece by piece, so that the values are not searched again.
+    cdef list parts = []
+    cdef list ignored = []
+    cdef Py_ssize_t pos = 0
+    cdef Py_ssize_t used = 0
+    cdef bint by_name = isinstance(params, dict)
+    cdef bint as_text = codecs.lookup(charset).name != 'utf-8'
 
-            if not param_key in params:
-                raise ValueError('params dictionary did not contain value for placeholder: %s' % param_key)
-
-            # calculate string positions so we can keep track of the offset to
-            # be used in future substitutions on this string. This is
-            # necessary b/c the match start() and end() are based on the
-            # original string, but we modify the original string each time we
-            # loop, so we need to make an adjustment for the difference between
-            # the length of the placeholder and the length of the value being
-            # substituted
-            param_val = quoted[param_key]
-            param_val_len = len(param_val)
-            placeholder_len = len(match.group(1))
-            offset_adjust = param_val_len - placeholder_len
-
-            # do the string substitution
-            match_start = match.start(1) + offset
-            match_end = match.end(1) + offset
-            toformat = toformat[:match_start] + ensure_bytes(param_val, charset) + toformat[match_end:]
-
-            # adjust the offset for the next usage
-            offset += offset_adjust
+    if as_text:
+        source = toformat.decode(charset, 'surrogateescape')
+        pattern = _re_name_param_str if by_name else _re_pos_param_str
     else:
-        """ assume position based substitutions """
-        offset = 0
-        for count, match in enumerate(_re_pos_param.finditer(toformat)):
-            # calculate string positions so we can keep track of the offset to
-            # be used in future substitutions on this string. This is
-            # necessary b/c the match start() and end() are based on the
-            # original string, but we modify the original string each time we
-            # loop, so we need to make an adjustment for the difference between
-            # the length of the placeholder and the length of the value being
-            # substituted
-            try:
-                param_val = quoted[count]
-            except IndexError:
+        source = toformat
+        pattern = _re_name_param if by_name else _re_pos_param
+
+    used_keys = set()
+    for match in pattern.finditer(source):
+        if match.group(1) is None:
+            placeholders = _re_name_placeholder if by_name else _re_pos_placeholder
+            ignored.extend(placeholders.findall(_query_bytes(match.group(), charset)))
+            continue
+        if by_name:
+            """ name based substitution """
+            param_key = _query_bytes(match.group(2), charset).decode(charset)
+            if param_key not in params:
+                raise ValueError('params dictionary did not contain value for placeholder: %s' % param_key)
+            used_keys.add(param_key)
+            param_val = quoted[param_key]
+        else:
+            """ position based substitution """
+            if used >= len(quoted):
                 raise ValueError('more placeholders in sql than params available')
-            param_val_len = len(param_val)
-            placeholder_len = 2
-            offset_adjust = param_val_len - placeholder_len
+            param_val = quoted[used]
+            used += 1
+        parts.append(_query_bytes(source[pos:match.start()], charset))
+        parts.append(ensure_bytes(param_val, charset))
+        pos = match.end()
+    parts.append(_query_bytes(source[pos:], charset))
 
-            # do the string substitution
-            match_start = match.start(1) + offset
-            match_end = match.end(1) + offset
-            toformat = toformat[:match_start] + ensure_bytes(param_val, charset) + toformat[match_end:]
-            #print(param_val, param_val_len, offset_adjust, match_start, match_end)
-            # adjust the offset for the next usage
-            offset += offset_adjust
+    if by_name:
+        for key in ignored:
+            param_key = key.decode(charset)
+            if param_key in params and param_key not in used_keys:
+                raise ValueError(
+                    'the placeholder for parameter %s is inside a string literal, '
+                    'quoted name or comment' % param_key)
+    elif ignored and used < len(quoted):
+        raise ValueError(
+            'a placeholder is inside a string literal, quoted name or comment, and '
+            'there are more params than other placeholders; omit params, even None, '
+            'if the query has no parameters')
 
-    return toformat
+    if PYMSSQL_DEBUG == 1 and ignored:
+        print(f"_mssql._substitute_params(): left {len(ignored)} quoted placeholder(s) alone",
+              file=sys.stderr)
+    return b''.join(parts)
 
 # We'll add these methods to the module to allow for unit testing of the
 # underlying C methods.

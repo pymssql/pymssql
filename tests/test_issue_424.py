@@ -3,6 +3,8 @@
 Issue: https://github.com/pymssql/pymssql/issues/424
 """
 
+import time
+
 import pytest
 from pymssql import _mssql
 
@@ -66,3 +68,27 @@ def test_parameter_for_quoted_placeholder_is_reported(sql, params):
     """Such a query used to be substituted; failing is better than sending '%d'."""
     with pytest.raises(ValueError, match="inside"):
         _mssql.substitute_params(sql, params)
+
+
+@pytest.mark.parametrize("sql", ["SELECT %s, 'it %s", "SELECT %s, [a %s", "SELECT %s /* %s"])
+def test_unterminated_text_is_left_alone(sql):
+    assert _mssql.substitute_params(sql, (1,)) == sql.replace("%s", "1", 1).encode()
+
+
+def test_multibyte_charset():
+    """The second byte of these characters in CP932 is a bracket."""
+    sql = "SELECT %s AS ゼ, %s AS ゾ"
+
+    result = _mssql.substitute_params(sql, (1, 2), charset="cp932")
+    assert result == "SELECT 1 AS ゼ, 2 AS ゾ".encode("cp932")
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT %s, '" + "a" * 4_000_000 + "'",
+    "SELECT %s " + "x [" * 20_000,
+    "SELECT %s " + "/* " * 20_000,
+], ids=["long-literal", "brackets", "comments"])
+def test_long_query_is_fast(sql):
+    started = time.monotonic()
+    _mssql.substitute_params(sql, (1,))
+    assert time.monotonic() - started < 1

@@ -115,6 +115,15 @@ General
 - A pickled ``_mssql.MSSQLDatabaseException`` keeps its attributes. They used to
   be reset to zero or ``None`` when it was unpickled.
 
+- Placeholders inside string literals, quoted names and comments are not replaced
+  by query parameters, so ``"... LIKE '%summary%' AND id < %s"`` works (#424).
+
+  Compatibility note: a query that relied on the replacement, such as
+  ``execute("SELECT '%d'", (5,))`` or ``execute("EXEC('SELECT %d')", (5,))``, now
+  raises ``ValueError``. Remove the quotes around the placeholder; pymssql quotes
+  values itself. There is no error if a named parameter is also used outside
+  quotes: ``'id-%(x)s'`` is then sent unchanged.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
