@@ -10,11 +10,12 @@ connect reports its own error, both one after another and concurrently.
 import re
 import threading
 
+import pymssql
 import pytest
 
 from pymssql import _mssql
 
-from .helpers import DroppingServer, closed_local_port, config
+from .helpers import DroppingServer, closed_local_port, config, pymssqlconn
 
 
 def _dblib_errors(text):
@@ -42,6 +43,19 @@ def test_consecutive_failed_connects_report_their_own_error():
     assert _dblib_errors(refused.text) == {20009}
     assert refused.number == 20009
     assert refused.severity == 9
+
+
+@pytest.mark.mssql_server_required
+def test_failed_connect_after_query_timeout_reports_its_own_error():
+    """The error of a timed out query is not added to the next one (#1037)."""
+    conn = pymssqlconn(timeout=1)
+    with pytest.raises(pymssql.OperationalError):
+        conn.cursor().execute("WAITFOR DELAY '00:00:03'")
+    conn.close()
+
+    refused = _failed_connect(
+        server="127.0.0.1", port=str(closed_local_port()), user="sa", password="x")
+    assert _dblib_errors(refused.text) == {20009}
 
 
 @pytest.mark.timeout(120)
