@@ -92,11 +92,3 @@ class Test_609:
             rows = c.fetchall()
             assert len(rows) == 1
             assert rows[0] == (int_col, None, text_col)
-
-
-    @pytest.mark.xfail(reason="known parser issue")
-    def test_424(self):
-        query = "SELECT COUNT(*) FROM document WHERE title LIKE '%summary%' AND id < %s"
-        parms = (1500,)
-        with self.conn.cursor() as c:
-            c.execute(query, parms)

@@ -1,0 +1,68 @@
+"""Placeholders inside literals, quoted names and comments are left alone.
+
+Issue: https://github.com/pymssql/pymssql/issues/424
+"""
+
+import pytest
+from pymssql import _mssql
+
+from .helpers import pymssqlconn
+
+pytestmark = pytest.mark.mssql_server_required
+
+
+@pytest.fixture
+def conn():
+    connection = pymssqlconn(autocommit=True)
+    yield connection
+    connection.close()
+
+
+def test_like_pattern_with_parameter(conn):
+    cursor = conn.cursor()
+    cursor.execute("SELECT 'my summary' AS title WHERE 'my summary' LIKE '%summary%' "
+                   "AND 1 < %s", (1500,))
+
+    assert cursor.fetchall() == [("my summary",)]
+
+
+def test_like_pattern_with_named_parameter(conn):
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 WHERE 'a(x)s' LIKE '%(x)s' AND 5 = %(x)s", {"x": 5})
+
+    assert cursor.fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT 'it''s %s', %s", b"SELECT 'it''s %s', 1"),
+    ('SELECT "a%s", %s', b'SELECT "a%s", 1'),
+    ("SELECT [a%s]]%d], %s", b"SELECT [a%s]]%d], 1"),
+    ("SELECT %s -- 100%done\n", b"SELECT 1 -- 100%done\n"),
+    ("SELECT /* %s\n%d */ %s", b"SELECT /* %s\n%d */ 1"),
+    ("SELECT %s", b"SELECT 1"),
+    ("SELECT %d%%", b"SELECT 1%%"),
+])
+def test_positional_substitution(sql, expected):
+    assert _mssql.substitute_params(sql, (1,)) == expected
+
+
+def test_value_with_quotes_does_not_affect_later_placeholders():
+    result = _mssql.substitute_params("SELECT %s, %s", ("it's -- %s", 2))
+
+    assert result == b"SELECT N'it''s -- %s', 2"
+
+
+def test_missing_parameter_is_reported():
+    with pytest.raises(ValueError, match="more placeholders in sql than params"):
+        _mssql.substitute_params("SELECT %s, %s", (1,))
+
+
+@pytest.mark.parametrize("sql, params", [
+    ("SELECT '%d'", (5,)),
+    ("SELECT '%d', %s", (5, 6)),
+    ("SELECT '%(x)s'", {"x": 5}),
+])
+def test_parameter_for_quoted_placeholder_is_reported(sql, params):
+    """Such a query used to be substituted; failing is better than sending '%d'."""
+    with pytest.raises(ValueError, match="inside"):
+        _mssql.substitute_params(sql, params)
