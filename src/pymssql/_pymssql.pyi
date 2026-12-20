@@ -690,8 +690,11 @@ def connect(
         The default value of the *tds_version* parameter was changed to ``None``.
         In version 2.1.2 its default value was ``'7.1'``.
 
-    .. versionadded:: 2.2.8
-        The *encryption* and *read_only* parameters.
+    .. versionadded:: 2.2.11
+        The *encryption* parameter.
+
+    .. versionadded:: 2.3.0
+        The *read_only* parameter.
     """
     ...
 

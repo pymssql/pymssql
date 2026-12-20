@@ -113,8 +113,7 @@ class _TdsStub:
                 target=self._serve_client, args=(client,), daemon=True
             ).start()
 
-    @staticmethod
-    def _serve_client(client):
+    def _serve_client(self, client):
         client.settimeout(15)
         batches = 0
         try:
@@ -126,6 +125,7 @@ class _TdsStub:
                 if packet_type == 0x12:
                     client.sendall(_prelogin_response())
                 elif packet_type == 0x10:
+                    self.login = body
                     client.sendall(_login_response(body[4:8]))
                 elif packet_type == 0x01:
                     batches += 1
