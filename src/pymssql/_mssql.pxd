@@ -2,6 +2,7 @@ from cpython cimport bool
 from .sqlfront cimport DBPROCESS, BYTE
 
 cdef void log(char *, ...)
+cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) except *
 
 cdef struct _mssql_parameter_node:
     _mssql_parameter_node *next
@@ -69,7 +70,7 @@ cdef class MSSQLConnection:
     cdef bcp_keep_identity(self)
     cdef bcp_bind(self, object value, int is_none, int column_db_type, int position, BYTE **data)
     cdef bcp_batch(self)
-    cpdef bcp_sendrow(self, object element, object column_ids, object unicode_column_ids=?)
+    cpdef bcp_sendrow(self, object element, object column_ids, dict column_types)
     cdef bcp_done(self)
 
 

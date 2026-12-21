@@ -168,6 +168,33 @@ General
   Previously, the copy could succeed but store incorrect data. Use
   ``dbo.orders`` instead.
 
+- ``bulk_copy()`` accepts ``datetime.date`` for DATE columns across the
+  full year range (1 to 9999). ``callproc()`` also accepts ``datetime.date``.
+
+- Behaviour change: ``bulk_copy()`` raises ``TypeError`` for mismatched
+  dates and datetimes rather than implicitly converting them. Pass an aware
+  datetime for DATETIMEOFFSET and a naive datetime for DATETIME, DATETIME2
+  or SMALLDATETIME. For character columns, supply a string.
+
+- DATETIME2 and DATETIMEOFFSET preserve microseconds up to the column scale.
+  DATETIME rounds to the nearest 1/300 second. Out-of-range values and
+  SMALLDATETIME values with seconds or microseconds raise ``ValueError``.
+  Before TDS 7.3, DATE, DATETIME2 and DATETIMEOFFSET use ISO text.
+
+- ``bulk_copy()`` checks dates and datetimes in sequences before sending
+  rows. Iterators are checked as they are consumed; with autocommit enabled,
+  an error can leave earlier batches committed.
+
+- Behaviour change: with no initial value, ``pymssql.output(datetime.date)``
+  now declares the parameter as DATE and returns a ``datetime.date`` instead
+  of a ``datetime.datetime``. If the procedure's output parameter is DATETIME,
+  the time part is lost; use ``pymssql.output(datetime.datetime)`` to keep it.
+  Below TDS 7.3, which has no DATE type, the parameter is still declared as
+  DATETIME and returns a ``datetime.datetime``.
+
+  With an initial date, ``pymssql.output(datetime.date, value)`` sends the
+  date as text and returns a ``str`` for both DATE and DATETIME parameters.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

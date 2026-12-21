@@ -22,6 +22,7 @@
 
 import datetime
 import time
+from collections.abc import Sequence
 
 from pymssql import _mssql
 from pymssql cimport _mssql
@@ -188,8 +189,7 @@ BEGIN
     -- The server resolves the name as in any SELECT, which is not executed.
     SET @name = N'SELECT * FROM ' + @name;
     SET @sql = N'SELECT column_ordinal AS position, is_identity_column AS is_identity,
-        CASE WHEN TYPE_NAME(system_type_id) IN (N''nchar'', N''ntext'', N''nvarchar'', N''xml'')
-             THEN 1 ELSE 0 END AS is_unicode
+        TYPE_NAME(system_type_id) AS type_name
     FROM sys.dm_exec_describe_first_result_set(@name, NULL, 0)
     WHERE system_type_id IS NOT NULL';
 END
@@ -202,8 +202,7 @@ BEGIN
     IF LEFT(@tbl, 1) = N'#'
         SELECT @db = N'tempdb', @name = N'tempdb..' + QUOTENAME(@tbl);
     SET @sql = N'SELECT ROW_NUMBER() OVER (ORDER BY column_id) AS position, is_identity,
-        CASE WHEN TYPE_NAME(system_type_id) IN (N''nchar'', N''ntext'', N''nvarchar'', N''xml'')
-             THEN 1 ELSE 0 END AS is_unicode
+        TYPE_NAME(system_type_id) AS type_name
     FROM ' + ISNULL(QUOTENAME(@db) + N'.', N'') + N'sys.columns
     WHERE object_id = OBJECT_ID(@name)';
 END
@@ -453,7 +452,25 @@ cdef class Connection:
         ``otherdb.dbo.orders``). Double-quoted identifiers require
         ``QUOTED_IDENTIFIER ON`` (the pymssql default).
 
+        Use :class:`datetime.date` only for ``DATE``. Use naive datetimes for
+        ``DATETIME`` (1/300-second precision), ``DATETIME2`` and ``SMALLDATETIME``
+        (whole minutes only). ``DATETIMEOFFSET`` requires an aware datetime.
+        ``DATETIME2`` and ``DATETIMEOFFSET`` preserve microseconds up to the
+        column's scale. Format dates as strings yourself for character columns.
+
         A pymssql extension to the DB-API 2.0.
+
+        Warning:
+            Dates and datetimes in sequences are checked before copying.
+            Iterators are checked as rows are sent. With autocommit enabled,
+            an error can leave earlier batches committed. The exception
+            does not report how many rows were inserted. Check the target table
+            before retrying to avoid duplicates.
+
+            A conversion error after rows have been sent can leave the connection
+            unusable. Close it and open a new one. Closing the connection rolls
+            back any uncommitted work, including earlier batches in the same
+            transaction.
 
         Args:
             table_name (str): The name of the target table.
@@ -461,15 +478,17 @@ cdef class Connection:
             column_ids (list[int]): 1-based positions in ``SELECT *`` order
                 (hidden columns excluded), one per value in a row. When ``None``,
                 the n-th value goes to the n-th visible column.
-            batch_size (int): Commit the rows to the target table after every
-                *batch_size* rows.
+            batch_size (int): Number of rows per batch. With autocommit enabled,
+                each batch is committed separately.
             tablock (bool): Set the ``TABLOCK`` hint.
             check_constraints (bool): Set the ``CHECK_CONSTRAINTS`` hint.
             fire_triggers (bool): Set the ``FIRE_TRIGGERS`` hint.
 
         Raises:
             InterfaceError: The connection is closed.
-            ValueError: A row has more values than *column_ids*.
+            TypeError: A date or datetime does not match its destination type.
+            ValueError: A temporal value is out of range or not a whole minute
+                for ``SMALLDATETIME``, or a row has more values than *column_ids*.
             ProgrammingError: The columns of the table cannot be determined.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 
@@ -477,7 +496,7 @@ cdef class Connection:
         """
         cdef int batch_counter = 0
         cdef _mssql.MSSQLConnection conn = self._conn
-        cdef object unicode_column_ids = set()
+        cdef dict column_types = {}
         cdef object identity_column_ids = set()
         cdef object column_id
         cdef bint keep_identity = False
@@ -490,14 +509,16 @@ cdef class Connection:
         conn.execute_query(_BULK_COPY_COLUMNS_SQL, lookup_name)
         for column in conn:
             found_columns = True
-            if column['is_unicode']:
-                unicode_column_ids.add(column['position'])
+            column_types[column['position']] = column['type_name']
             if column['is_identity']:
                 identity_column_ids.add(column['position'])
         # After an empty result the end of the batch is still unread, and
         # bcp_init() would fail with "results pending".
         while conn.nextresult():
             pass
+
+        if found_columns and isinstance(elements, Sequence):
+            _mssql.validate_bcp_dates(elements, column_ids, column_types)
 
         conn.bcp_init(table_name)
         if not found_columns:
@@ -528,7 +549,7 @@ cdef class Connection:
                 conn.bcp_batch()
                 batch_counter = 0
 
-            conn.bcp_sendrow(element, column_ids, unicode_column_ids)
+            conn.bcp_sendrow(element, column_ids, column_types)
             batch_counter += 1
         conn.bcp_done()
 
@@ -760,6 +781,12 @@ cdef class Cursor:
                     param_output = False
 
                 db_type = _mssql.py2db_type(param_type, param_value)
+                # A date with no value is declared as DATE, which only exists
+                # from TDS 7.3; a date with a value is sent as text.
+                if (db_type == _mssql.SQLDATE and param_value is None
+                        and self._source._conn.tds_version_tuple is not None
+                        and self._source._conn.tds_version_tuple < (7, 3)):
+                    db_type = _mssql.SQLDATETIME
 
                 proc.bind(param_value, db_type, output=param_output)
 
