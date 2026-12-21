@@ -70,6 +70,16 @@ def test_parameter_for_quoted_placeholder_is_reported(sql, params):
         _mssql.substitute_params(sql, params)
 
 
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT 1 -- 100%done", b"SELECT 1 -- 100%done"),
+    ("SELECT '%d'", b"SELECT '%d'"),
+    ("SELECT %s -- 100%done", b"SELECT NULL -- 100%done"),
+])
+def test_none_params_with_quoted_placeholder(sql, expected):
+    """None is one NULL value, but it also means no parameters, as before #424."""
+    assert _mssql.substitute_params(sql, None) == expected
+
+
 @pytest.mark.parametrize("sql", ["SELECT %s, 'it %s", "SELECT %s, [a %s", "SELECT %s /* %s"])
 def test_unterminated_text_is_left_alone(sql):
     assert _mssql.substitute_params(sql, (1,)) == sql.replace("%s", "1", 1).encode()

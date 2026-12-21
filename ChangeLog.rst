@@ -122,7 +122,8 @@ General
   ``execute("SELECT '%d'", (5,))`` or ``execute("EXEC('SELECT %d')", (5,))``, now
   raises ``ValueError``. Remove the quotes around the placeholder; pymssql quotes
   values itself. There is no error if a named parameter is also used outside
-  quotes: ``'id-%(x)s'`` is then sent unchanged.
+  quotes: ``'id-%(x)s'`` is then sent unchanged. Nor is there one for
+  ``params=None`` without a placeholder outside quotes: the query is sent unchanged.
 
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov

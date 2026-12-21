@@ -3107,11 +3107,13 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
                 raise ValueError(
                     'the placeholder for parameter %s is inside a string literal, '
                     'quoted name or comment' % param_key)
-    elif ignored and used < len(quoted):
+    elif ignored and used < len(quoted) and not (params is None and used == 0):
+        # None is a single NULL value, but it is also passed for "no parameters":
+        # without a placeholder outside quotes, the query is sent unchanged.
         raise ValueError(
             'a placeholder is inside a string literal, quoted name or comment, and '
-            'there are more params than other placeholders; omit params, even None, '
-            'if the query has no parameters')
+            'there are more params than other placeholders; omit params if the '
+            'query has no parameters')
 
     if PYMSSQL_DEBUG == 1 and ignored:
         print(f"_mssql._substitute_params(): left {len(ignored)} quoted placeholder(s) alone",
