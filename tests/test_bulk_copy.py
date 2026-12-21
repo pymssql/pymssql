@@ -591,3 +591,174 @@ class TestColumnLookup:
     def test_missing_table(self, conn):
         with pytest.raises(_mssql.MSSQLDatabaseException, match="Invalid object name"):
             conn.bulk_copy("no_such_table", self.rows)
+
+
+@pytest.mark.mssql_server_required
+class TestDate:
+    """Bulk copy of Python dates and datetimes."""
+
+    tablename = "test_bulk_copy_date"
+    midnight = datetime.datetime(2024, 6, 15)
+
+    @pytest.fixture
+    def conn(self):
+        with pymssqlconn() as conn:
+            yield conn
+
+    @pytest.fixture
+    def date_table(self, conn):
+        drop_table(conn._conn, self.tablename)
+        conn._conn.execute_non_query(
+            f"""CREATE TABLE {self.tablename} (
+                d DATE NULL,
+                dt DATETIME NULL,
+                dt2 DATETIME2 NULL,
+                sdt SMALLDATETIME NULL,
+                s VARCHAR(30) NULL,
+                dto DATETIMEOFFSET NULL,
+                ns NVARCHAR(30) NULL,
+                t TIME NULL,
+                c CHAR(30) NULL
+            )""")
+        yield self.tablename
+        drop_table(conn._conn, self.tablename)
+
+    def fetch(self, conn):
+        conn._conn.execute_query(f"SELECT d, dt, dt2, sdt, dto FROM {self.tablename}")
+        rows = list(conn._conn)
+        assert len(rows) == 1
+        return rows[0]
+
+    @pytest.mark.parametrize('value', (
+        datetime.date(1, 1, 1),
+        datetime.date(1752, 12, 31),
+        datetime.date(1753, 1, 1),
+        datetime.date(1900, 1, 1),
+        datetime.date(2024, 2, 29),
+        datetime.date(9999, 12, 31),
+    ))
+    def test_date_range(self, conn, date_table, value):
+        conn.bulk_copy(date_table, [(value,)], column_ids=[1])
+        assert self.fetch(conn)['d'] == value
+
+    @pytest.mark.parametrize('value, column_id', [
+        (value, column_id)
+        for value, columns in (
+            (midnight.date(), (2, 3, 4, 5, 6, 7, 8, 9)),
+            (midnight.replace(hour=12), (1, 5, 6, 7, 8, 9)),
+            (midnight.replace(tzinfo=datetime.timezone.utc), (2, 3, 4)),
+        )
+        for column_id in columns
+    ])
+    def test_incompatible_column(self, conn, date_table, value, column_id):
+        with pytest.raises(TypeError, match=f"Column {column_id}"):
+            conn.bulk_copy(date_table, [(value,)], column_ids=[column_id])
+        assert conn._conn.execute_scalar(f"SELECT COUNT(*) FROM {date_table}") == 0
+
+    def test_sequence_checked_before_first_batch(self, conn):
+        conn.autocommit(True)
+        conn._conn.execute_non_query("CREATE TABLE #preflight (dt DATETIME)")
+        with pytest.raises(TypeError, match="Column 1"):
+            conn.bulk_copy('#preflight', [(self.midnight,), (self.midnight.date(),)], batch_size=1)
+        assert conn._conn.execute_scalar("SELECT COUNT(*) FROM #preflight") == 0
+
+    @pytest.mark.parametrize('autocommit', (False, True))
+    @pytest.mark.parametrize('valid_rows', (1, 2, 3))
+    def test_date_mismatch_across_batches(self, conn, autocommit, valid_rows):
+        # Keep the table alive independently of the writer's transaction.
+        table = f"##bulk_dates_{uuid.uuid4().hex}"
+        conn.autocommit(True)
+        conn._conn.execute_non_query(f"CREATE TABLE {table} (d DATETIME NOT NULL)")
+        dates = [datetime.datetime(2024, 1, day) for day in range(1, valid_rows + 1)]
+        rows = [(d,) for d in dates] + [(self.midnight.date(),)]
+        with pymssqlconn(autocommit=autocommit) as writer:
+            with pytest.raises(TypeError, match="Column 1"):
+                writer.bulk_copy(table, iter(rows), batch_size=2)
+
+        # Only a complete, autocommitted batch should survive closing the writer.
+        expected = dates[:2] if autocommit and valid_rows >= 2 else []
+        conn._conn.execute_query(f"SELECT d FROM {table} ORDER BY d")
+        assert [row['d'] for row in conn._conn] == expected
+
+    def test_date_before_1753_after_dropped_column(self, conn):
+        conn._conn.execute_non_query(
+            "CREATE TABLE #dates (unused INT, d DATE, s VARCHAR(10), dt DATETIME); "
+            "ALTER TABLE #dates DROP COLUMN unused")
+        early = datetime.date(1752, 12, 31)
+        conn.bulk_copy('#dates', [(early.isoformat(), early)], column_ids=[2, 1])
+        assert conn._conn.execute_scalar("SELECT s FROM #dates") == early.isoformat()
+        assert conn._conn.execute_scalar("SELECT d FROM #dates") == early
+        with pytest.raises(TypeError, match="Column 3"):
+            conn.bulk_copy('#dates', [(early,)], column_ids=[3])
+
+    def test_datetime_keeps_its_time(self, conn, date_table):
+        value = datetime.datetime(2024, 6, 15, 3, 4, 5, 123456)
+        conn.bulk_copy(date_table, [(value, value)], column_ids=[3, 2])
+        row = self.fetch(conn)
+        assert row['dt'] == value.replace(microsecond=123000)
+        assert row['dt2'] == value
+
+    @pytest.mark.parametrize('value', (
+        datetime.datetime.min,
+        datetime.datetime(2024, 6, 15, 12, 0, 0, 1000),
+        datetime.datetime(2024, 6, 15, 12, 0, 0, 125000),
+        datetime.datetime.max,
+    ))
+    def test_datetime2_precision(self, conn, date_table, value):
+        conn.bulk_copy(date_table, [(value,)], column_ids=[3])
+        assert self.fetch(conn)['dt2'] == value
+
+    @pytest.mark.parametrize('microsecond, expected', (
+        (1666, 0), (1667, 3000), (2000, 3000), (5000, 7000), (999000, 1000000),
+    ))
+    def test_datetime_rounding(self, conn, date_table, microsecond, expected):
+        end = self.midnight.replace(hour=23, minute=59, second=59)
+        conn.bulk_copy(date_table, [(end.replace(microsecond=microsecond),)], column_ids=[2])
+        assert self.fetch(conn)['dt'] == end + datetime.timedelta(microseconds=expected)
+
+    @pytest.mark.parametrize('value, column_id', (
+        (datetime.datetime(1752, 12, 31), 2),
+        (datetime.datetime.max, 2),
+        (datetime.datetime(1899, 12, 31), 4),
+        (datetime.datetime(2079, 6, 7), 4),
+        (midnight.replace(second=1), 4),
+        (midnight.replace(microsecond=1), 4),
+        (midnight.replace(tzinfo=datetime.timezone(datetime.timedelta(seconds=30))), 6),
+        (midnight.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=15))), 6),
+        (datetime.datetime.min.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=1))), 6),
+    ))
+    def test_invalid_datetime(self, conn, date_table, value, column_id):
+        with pytest.raises(ValueError, match=f"Column {column_id}"):
+            conn.bulk_copy(date_table, [(value,)], column_ids=[column_id])
+
+    @pytest.mark.parametrize('value', (
+        datetime.datetime(1900, 1, 1), datetime.datetime(2079, 6, 6, 23, 59),
+    ))
+    def test_smalldatetime(self, conn, date_table, value):
+        conn.bulk_copy(date_table, [(value,)], column_ids=[4])
+        assert self.fetch(conn)['sdt'] == value
+
+    @pytest.mark.parametrize('minutes', (330, -480, 0))
+    def test_datetimeoffset(self, conn, date_table, minutes):
+        tz = datetime.timezone(datetime.timedelta(minutes=minutes))
+        value = self.midnight.replace(hour=23 if minutes < 0 else 1, microsecond=125456, tzinfo=tz)
+        conn.bulk_copy(date_table, [(value,)], column_ids=[6])
+        actual = self.fetch(conn)['dto']
+        assert actual == value
+        assert actual.utcoffset() == value.utcoffset()
+
+    def test_tds_7_2(self):
+        with pymssqlconn(tds_version='7.2') as conn:
+            conn._conn.execute_non_query("CREATE TABLE #old_tds (d DATE, dt DATETIME2, dto DATETIMEOFFSET)")
+            dt = datetime.datetime(1752, 12, 31, 23, 59, 59, 123456)
+            dto = dt.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=-4)))
+            conn.bulk_copy('#old_tds', [(dt.date(), dt, dto)])
+            assert conn._conn.execute_scalar("""
+                SELECT COUNT(*) FROM #old_tds
+                WHERE d = '17521231' AND dt = '1752-12-31T23:59:59.123456'
+                  AND dto = '1752-12-31T23:59:59.123456-04:00' AND DATEPART(tzoffset, dto) = -240
+            """) == 1
+
+    def test_none(self, conn, date_table):
+        conn.bulk_copy(date_table, [(None,)], column_ids=[1])
+        assert self.fetch(conn)['d'] is None

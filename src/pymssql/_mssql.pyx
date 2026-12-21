@@ -95,7 +95,7 @@ from libc.string cimport strlen, strncpy, memcpy, memset
 
 cimport cython
 from cpython cimport bool
-from cpython.mem cimport PyMem_Malloc, PyMem_Free
+from cpython.mem cimport PyMem_Calloc, PyMem_Malloc, PyMem_Free
 from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
 from cpython.tuple cimport PyTuple_New, PyTuple_SetItem
@@ -175,6 +175,9 @@ cdef bytes HOSTNAME = socket.gethostname().encode('utf-8')
 cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
 
+cdef int SQL_DATETIME_EPOCH = datetime.date(1900, 1, 1).toordinal()
+cdef int SQL_DATETIME_MAX_DAY = datetime.date.max.toordinal() - SQL_DATETIME_EPOCH
+
 # Store the module version
 #: See :data:`pymssql.__full_version__`.
 __full_version__ = PYMSSQL_VERSION.decode('ascii')
@@ -232,6 +235,101 @@ SQLTIME = SYBMSTIME # 41
 SQLDATETIME2 = SYBMSDATETIME2 # 42
 SQLDATETIMEOFFSET = SYBMSDATETIMEOFFSET # 43
 
+
+cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) except -1:
+    """Validate a date or datetime, and pack the native value unless data is NULL."""
+    cdef bint with_time = isinstance(value, datetime.datetime)
+    cdef int days, seconds, ticks, offset = 0
+    cdef DBUBIGINT time = 0
+    cdef DBDATETIME *dt
+    cdef DBDATETIME4 *small
+    cdef DBDATETIMEALL *dta
+
+    if not with_time:
+        if target != 'date':
+            raise TypeError(f"Column {column_id}: datetime.date requires DATE, got {target}")
+    else:
+        if target not in ('datetime', 'datetime2', 'smalldatetime', 'datetimeoffset'):
+            raise TypeError(f"Column {column_id}: cannot bind datetime.datetime to {target}")
+        delta = value.utcoffset()
+        if target == 'datetimeoffset':
+            if delta is None:
+                raise TypeError(f"Column {column_id}: DATETIMEOFFSET requires an aware datetime")
+            if delta.microseconds or delta.seconds % 60 or abs(delta) > datetime.timedelta(hours=14):
+                raise ValueError(f"Column {column_id}: offset must be whole minutes within +/-14 hours")
+            offset = delta.days * 1440 + delta.seconds // 60
+            # TDS stores the UTC date and time separately from the signed offset.
+            try:
+                value = value.replace(tzinfo=None) - delta
+            except OverflowError:
+                raise ValueError(f"Column {column_id}: DATETIMEOFFSET outside the UTC range") from None
+        elif delta is not None:
+            raise TypeError(f"Column {column_id}: {target} requires a naive datetime")
+
+    days = value.toordinal() - SQL_DATETIME_EPOCH
+    if target == 'smalldatetime':
+        if not 0 <= days <= 65535:
+            raise ValueError(f"Column {column_id}: SMALLDATETIME must be in 1900-01-01..2079-06-06")
+        if value.second or value.microsecond:
+            raise ValueError(f"Column {column_id}: SMALLDATETIME requires whole minutes")
+        if data != NULL:
+            small = <DBDATETIME4 *>PyMem_Malloc(sizeof(DBDATETIME4))
+            if small == NULL:
+                raise MemoryError()
+            data[0] = <BYTE *>small
+            small.days = days
+            small.minutes = value.hour * 60 + value.minute
+        return SQLDATETIM4
+
+    if with_time:
+        seconds = value.hour * 3600 + value.minute * 60 + value.second
+        if target == 'datetime':
+            if value.year < 1753:
+                raise ValueError(f"Column {column_id}: DATETIME starts at 1753-01-01")
+            ticks = seconds * 300 + (value.microsecond * 300 + 500000) // 1000000
+            if ticks == 86400 * 300:
+                days += 1
+                ticks = 0
+                if days > SQL_DATETIME_MAX_DAY:
+                    raise ValueError(f"Column {column_id}: DATETIME rounds past 9999-12-31")
+            if data != NULL:
+                dt = <DBDATETIME *>PyMem_Malloc(sizeof(DBDATETIME))
+                if dt == NULL:
+                    raise MemoryError()
+                data[0] = <BYTE *>dt
+                dt.dtdays = days
+                dt.dttime = ticks
+            return SQLDATETIME
+        time = <DBUBIGINT>seconds * 10000000 + value.microsecond * 10
+
+    if data != NULL:
+        dta = <DBDATETIMEALL *>PyMem_Calloc(1, sizeof(DBDATETIMEALL))
+        if dta == NULL:
+            raise MemoryError()
+        data[0] = <BYTE *>dta
+        dta.date = days
+        dta.time = time
+        dta.time_prec = 7 if with_time else 0
+        dta.has_date = 1
+        dta.has_time = with_time
+        dta.offset = offset
+        dta.has_offset = target == 'datetimeoffset'
+    if not with_time:
+        return SQLDATE
+    return SQLDATETIMEOFFSET if target == 'datetimeoffset' else SQLDATETIME2
+
+
+cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) except *:
+    cdef Py_ssize_t idx
+    cdef int column_id
+    for row in rows:
+        for idx, value in enumerate(row):
+            if isinstance(value, datetime.date):
+                if column_ids is not None and idx >= len(column_ids):
+                    raise ValueError("Too few column IDs provided")
+                column_id = idx + 1 if column_ids is None else column_ids[idx]
+                _bcp_temporal(value, column_types.get(column_id), column_id, NULL)
+
 ####################
 ## TDS_ENCRYPTION_LEVEL ##
 ####################
@@ -248,7 +346,7 @@ cdef dict DBTYPES = {
     'unicode': SQLVARCHAR,
     'Decimal': SQLDECIMAL,
     'datetime': SQLDATETIME,
-    'date': SQLDATETIME,
+    'date': SQLDATE,
     'float': SQLFLT8,
     'bytes': SQLVARBINARY,
     'bytearray': SQLVARBINARY,
@@ -1522,12 +1620,11 @@ cdef class MSSQLConnection:
             return 0
 
         if dbtype[0] == SQLDATE:
-            if not isinstance(value, datetime.date):
+            # datetime is a subclass of date; binding one here would drop the time.
+            if isinstance(value, datetime.datetime) or not isinstance(value, datetime.date):
                 raise TypeError(f'value can only be a datetime.date, got {type(value)}')
             value = value.strftime(f'{value.year:04}-%m-%d').encode(self.charset)
             dbtype[0] = SQLCHAR
-            
-            # Allocate memory and copy the string value
             strValue = <char *>PyMem_Malloc(len(value) + 1)
             tmp = value
             strncpy(strValue, tmp, len(value) + 1)
@@ -1571,15 +1668,9 @@ cdef class MSSQLConnection:
         if dbtype[0] in (SQLDATETIM4, SQLDATETIME):
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
-            
-            # For bulk copy, convert to string representation 
-            # BCP expects datetime as string format
-            microseconds = 0
-            if type(value) in (datetime.datetime,):
-                microseconds = value.microsecond // 1000
-            value = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.') + \
-                "%03d" % (microseconds)
-            value = value.encode(self.charset)
+            # DATETIME parameters reject text with more than three fractional digits.
+            precision = 'microseconds' if self.use_datetime2 else 'milliseconds'
+            value = value.replace(tzinfo=None).isoformat(' ', precision).encode(self.charset)
             dbtype[0] = SQLCHAR
             
             # Allocate memory and copy the string value
@@ -2256,7 +2347,8 @@ cdef class MSSQLConnection:
 
         log("_mssql.MSSQLBCPContext.bcp_bind()")
 
-        self.convert_python_value(value, data, &column_db_type, &length)
+        if data[0] == NULL:
+            self.convert_python_value(value, data, &column_db_type, &length)
         if is_none:
             # It doesn't matter which vartype we choose here since we are passing NULL.
             rtc = bcp_bind(
@@ -2299,7 +2391,7 @@ cdef class MSSQLConnection:
         if rows_inserted == -1:
             raise_MSSQLDatabaseException(self)
 
-    cpdef bcp_sendrow(self, object element, object column_ids, object unicode_column_ids=None):
+    cpdef bcp_sendrow(self, object element, object column_ids, dict column_types):
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
 
         :meta private:
@@ -2313,12 +2405,14 @@ cdef class MSSQLConnection:
         cdef int is_none = -1
         cdef int column_id = -1
         cdef object bind_value
+        cdef object target
 
         log("_mssql.MSSQLBCPContext.bcp_sendrow()")
 
         try:
-            datas = <BYTE**> PyMem_Malloc(length * sizeof(BYTE *))
-            memset(datas, 0, length * sizeof(BYTE *))
+            datas = <BYTE**> PyMem_Calloc(length, sizeof(BYTE *))
+            if datas == NULL:
+                raise MemoryError()
 
             try:
                 for idx, col_value in enumerate(element):
@@ -2334,14 +2428,23 @@ cdef class MSSQLConnection:
                         db_type = 0
                         is_none = 1
                     else:
-                        db_type = py2db_type(type(col_value), col_value)
                         bind_value = col_value
-                        if (self.encode_utf16
-                                and unicode_column_ids is not None
-                                and column_id in unicode_column_ids
-                                and isinstance(col_value, unicode)):
+                        if isinstance(col_value, datetime.date):
+                            target = column_types.get(column_id)
+                            # Before TDS 7.3 SQL Server exposes these columns to BCP as NVARCHAR.
+                            if (target in ('date', 'datetime2', 'datetimeoffset')
+                                    and (self.tds_version_tuple or (7, 3)) < (7, 3)):
+                                _bcp_temporal(col_value, target, column_id, NULL)
+                                bind_value = col_value.isoformat().encode('utf-16le')
+                                db_type = SQLVARBINARY
+                            else:
+                                db_type = _bcp_temporal(col_value, target, column_id, &datas[idx])
+                        else:
+                            db_type = py2db_type(type(col_value), col_value)
+                        if (self.encode_utf16 and isinstance(bind_value, unicode)
+                                and column_types.get(column_id) in ('nchar', 'ntext', 'nvarchar', 'xml')):
                             log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
-                            bind_value = col_value.encode('utf-16le')
+                            bind_value = bind_value.encode('utf-16le')
                         is_none = 0
                     self.bcp_bind(bind_value, is_none, db_type, column_id, &datas[idx])
                 rtc = bcp_sendrow(dbproc)
