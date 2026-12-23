@@ -14,6 +14,7 @@ A session killed with KILL stands in for a failover, which is not tested.
 """
 
 import time
+import uuid
 
 import pymssql
 import pytest
@@ -40,7 +41,9 @@ def conn():
 @pytest.fixture
 def killed_conn(conn):
     """A connection whose session was killed while it had an open cursor."""
-    victim = pymssqlconn()
+    # The server reuses the IDs of ended sessions, so wait for the name to go.
+    program = f"pymssql_test_{uuid.uuid4().hex[:8]}"
+    victim = pymssqlconn(appname=program)
     try:
         cursor = victim.cursor()
         cursor.execute("SELECT @@SPID")
@@ -49,8 +52,8 @@ def killed_conn(conn):
         deadline = time.monotonic() + 10
         check = conn.cursor()
         while True:
-            check.execute("SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = %d",
-                          (spid,))
+            check.execute("SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE program_name = %s",
+                          (program,))
             if check.fetchone()[0] == 0:
                 break
             if time.monotonic() > deadline:
