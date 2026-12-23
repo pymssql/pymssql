@@ -958,6 +958,14 @@ cdef class MSSQLConnection:
         cdef LOGINREC *login
         cdef RETCODE rtc
         cdef bytes encryption_bytes
+        cdef bytes appname_bytes, charset_bytes, user_bytes, password_bytes
+        cdef bytes dbname_bytes
+        cdef char *appname_cstr
+        cdef char *_charset
+        cdef char *user_cstr
+        cdef char *password_cstr
+        cdef char *dbname_cstr
+        cdef int packet_size
 
         self.use_datetime2 = use_datetime2
         self.encode_utf16 = True
@@ -998,90 +1006,82 @@ cdef class MSSQLConnection:
         if login == NULL:
             raise MSSQLDriverException("dblogin() failed")
 
-        appname = appname or "pymssql=%s" % __full_version__
-        cdef bytes appname_bytes = appname.encode('utf-8')
-        cdef char *appname_cstr = appname_bytes
-        DBSETLAPP(login, appname_cstr)
+        # Free the login record also when something below raises.
+        try:
+            appname = appname or "pymssql=%s" % __full_version__
+            appname_bytes = appname.encode('utf-8')
+            appname_cstr = appname_bytes
+            DBSETLAPP(login, appname_cstr)
 
-        if tds_version is not None:
-            DBSETLVERSION(login, _tds_ver_str_to_constant(tds_version))
+            if tds_version is not None:
+                DBSETLVERSION(login, _tds_ver_str_to_constant(tds_version))
 
-        if encryption is not None:
-            log("[FIX] applying requested FreeTDS encryption level\n")
-            if DBSETLENCRYPTION(login, encryption_bytes) != SUCCEED:
-                log("[FIX] failed to apply FreeTDS encryption level\n")
-                dbloginfree(login)
-                raise MSSQLDriverException("DBSETLENCRYPTION() failed")
+            if encryption is not None:
+                log("[FIX] applying requested FreeTDS encryption level\n")
+                if DBSETLENCRYPTION(login, encryption_bytes) != SUCCEED:
+                    log("[FIX] failed to apply FreeTDS encryption level\n")
+                    raise MSSQLDriverException("DBSETLENCRYPTION() failed")
 
-        # Let FreeTDS convert to the encoding of the columns, if supported
-        if DBSETLCHARCONV(login, 1) == SUCCEED:
-            self.encode_utf16 = False
-            # There is no way to ask FreeTDS if dbrpcparam() accepts
-            # uniqueidentifier values, but releases supporting this option
-            # have also the fix for it.
-            self.send_uuid_output = True
+            # Let FreeTDS convert to the encoding of the columns, if supported
+            if DBSETLCHARCONV(login, 1) == SUCCEED:
+                self.encode_utf16 = False
+                # There is no way to ask FreeTDS if dbrpcparam() accepts
+                # uniqueidentifier values, but releases supporting this option
+                # have also the fix for it.
+                self.send_uuid_output = True
 
-        cdef bytes charset_bytes
-        cdef char *_charset
-        # Set the character set name. Without one FreeTDS would use the one of
-        # freetds.conf or the locale, which the strings below are not encoded in.
-        if not self.encode_utf16:
-            # FreeTDS can convert only what the client character set can
-            # represent, so always use UTF-8. The requested one is still
-            # used to decode bytes passed by the application.
-            if charset.upper() != 'UTF-8':
-                self._input_charset = charset
-            charset = 'UTF-8'
-        charset_bytes = charset.encode('utf-8')
-        _charset = charset_bytes
-        strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
-        self._charset[PYMSSQL_CHARSETBUFSIZE - 1] = 0
-        DBSETLCHARSET(login, self._charset)
+            # Set the character set name. Without one FreeTDS would use the one of
+            # freetds.conf or the locale, which the strings below are not encoded in.
+            if not self.encode_utf16:
+                # FreeTDS can convert only what the client character set can
+                # represent, so always use UTF-8. The requested one is still
+                # used to decode bytes passed by the application.
+                if charset.upper() != 'UTF-8':
+                    self._input_charset = charset
+                charset = 'UTF-8'
+            charset_bytes = charset.encode('utf-8')
+            _charset = charset_bytes
+            strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
+            self._charset[PYMSSQL_CHARSETBUFSIZE - 1] = 0
+            DBSETLCHARSET(login, self._charset)
 
-        # FreeTDS converts the user name and password from the client
-        # character set, so encode them in it (#626).
-        cdef bytes user_bytes
-        cdef char *user_cstr = NULL
-        if user is not None:
-            user_bytes = user.encode(charset)
-            user_cstr = user_bytes
-            DBSETLUSER(login, user_cstr)
+            # FreeTDS converts the user name and password from the client
+            # character set, so encode them in it (#626).
+            if user is not None:
+                user_bytes = user.encode(charset)
+                user_cstr = user_bytes
+                DBSETLUSER(login, user_cstr)
 
-        cdef bytes password_bytes
-        cdef char *password_cstr = NULL
-        if password is not None:
-            password_bytes = password.encode(charset)
-            password_cstr = password_bytes
-            DBSETLPWD(login, password_cstr)
+            if password is not None:
+                password_bytes = password.encode(charset)
+                password_cstr = password_bytes
+                DBSETLPWD(login, password_cstr)
 
-        # For Python 3, we need to convert unicode to byte strings
-        cdef bytes dbname_bytes
-        cdef char *dbname_cstr
-        cdef int packet_size
-        # Put the DB name in the login LOGINREC because it helps with connections to Azure
-        if database:
-            dbname_bytes = database.encode('utf-8')
-            dbname_cstr = dbname_bytes
-            DBSETLDBNAME(login, dbname_cstr)
+            # For Python 3, we need to convert unicode to byte strings
+            # Put the DB name in the login LOGINREC because it helps with connections to Azure
+            if database:
+                dbname_bytes = database.encode('utf-8')
+                dbname_cstr = dbname_bytes
+                DBSETLDBNAME(login, dbname_cstr)
 
-        if read_only:
-            DBSETLREADONLY(login, 1)
+            if read_only:
+                DBSETLREADONLY(login, 1)
 
-        # Set the login timeout
-        # XXX: Currently this will set it application wide :-(
-        dbsetlogintime(login_timeout)
+            # Set the login timeout
+            # XXX: Currently this will set it application wide :-(
+            dbsetlogintime(login_timeout)
 
-        # Errors during dbopen() go to this thread's no-connection state;
-        # start from a clean state so that a message left there earlier (for
-        # example during close()) is not reported as part of this connect.
-        clr_err(None)
+            # Errors during dbopen() go to this thread's no-connection state;
+            # start from a clean state so that a message left there earlier (for
+            # example during close()) is not reported as part of this connect.
+            clr_err(None)
 
-        # Connect to the server
-        with nogil:
-            self.dbproc = dbopen(login, server_cstr)
-
-        # Frees the login record, can be called immediately after dbopen.
-        dbloginfree(login)
+            # Connect to the server
+            with nogil:
+                self.dbproc = dbopen(login, server_cstr)
+        finally:
+            # Can be called immediately after dbopen().
+            dbloginfree(login)
 
         if self.dbproc == NULL:
             log("_mssql.MSSQLConnection.__init__() -> dbopen() returned NULL")

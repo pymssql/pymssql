@@ -30,6 +30,10 @@ General
   copied without its terminating NUL, and FreeTDS read past the end of the
   buffer.
 
+- A connect that raises before reaching the server frees its login record. An
+  unknown ``charset`` or ``tds_version``, or a user name or password the
+  charset cannot encode, used to leak it.
+
 - ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
   the tests.
 
