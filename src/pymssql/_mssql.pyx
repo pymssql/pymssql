@@ -2914,37 +2914,6 @@ MssqlDriverException = MSSQLDriverException
 #: Deprecated alias of :class:`MSSQLConnection`.
 MssqlConnection = MSSQLConnection
 
-###########################
-## Test Helper Functions ##
-###########################
-
-def test_err_handler(connection, int severity, int dberr, int oserr, dberrstr, oserrstr):
-    """Call the DB-Library error handler and return its side effects; for tests.
-
-    :meta private:
-    """
-    cdef DBPROCESS *dbproc = NULL
-    cdef char *dberrstrc = NULL
-    cdef char *oserrstrc = NULL
-    if dberrstr:
-        dberrstr_byte_string = dberrstr.encode('UTF-8')
-        dberrstrc = dberrstr_byte_string
-    if oserrstr:
-        oserrstr_byte_string = oserrstr.encode('UTF-8')
-        oserrstrc = oserrstr_byte_string
-    if connection:
-        dbproc = (<MSSQLConnection>connection).dbproc
-    results = (
-        err_handler(dbproc, severity, dberr, oserr, dberrstrc, oserrstrc),
-        get_last_msg_str(connection),
-        get_last_msg_no(connection),
-        get_last_msg_severity(connection),
-        get_last_msg_state(connection)
-    )
-    clr_err(connection)
-    return results
-
-
 #####################
 ## Max Connections ##
 #####################

@@ -22,8 +22,6 @@ ColumnDescription = tuple[str, int, None, None, None, None, None]
 
 _Row = TypeVar("_Row", default=TupleRow)
 
-ErrorHandlerResult = tuple[int, bytes, int, int, int]
-
 class datetime2(datetime.datetime):
     """A :class:`datetime.datetime` that is sent with ``DATETIME2`` precision.
 
@@ -857,20 +855,6 @@ def connect(
 MssqlDatabaseException = MSSQLDatabaseException
 MssqlDriverException = MSSQLDriverException
 MssqlConnection = MSSQLConnection
-
-def test_err_handler(
-    connection: MSSQLConnection | None,
-    severity: int,
-    dberr: int,
-    oserr: int,
-    dberrstr: str | None,
-    oserrstr: str | None,
-) -> ErrorHandlerResult:
-    """Call the DB-Library error handler and return its side effects; for tests.
-
-    :meta private:
-    """
-    ...
 
 def get_max_connections() -> int:
     """Return the maximum number of simultaneous database connections.

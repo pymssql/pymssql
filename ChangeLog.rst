@@ -26,6 +26,9 @@ General
 - An empty ``charset`` means ``UTF-8``. Every query used to fail on such a
   connection.
 
+- ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
+  the tests.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
