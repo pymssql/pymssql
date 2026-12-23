@@ -727,6 +727,7 @@ cdef class MSSQLConnection:
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
+        ValueError: *charset* is 100 bytes or longer in UTF-8.
         MSSQLException: *tds_version* is not recognized.
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
@@ -968,6 +969,13 @@ cdef class MSSQLConnection:
                 raise ValueError(f"'encryption' option should be one of {TDS_ENCRYPTION_OPTIONS} or None.")
             encryption_bytes = encryption.encode('ascii')
 
+        charset = charset or 'UTF-8'
+        # The name is copied into a buffer of PYMSSQL_CHARSETBUFSIZE bytes,
+        # including its terminating NUL. No character set has a longer name.
+        if len(charset.encode('utf-8')) >= PYMSSQL_CHARSETBUFSIZE:
+            raise ValueError(
+                f"'charset' must be shorter than {PYMSSQL_CHARSETBUFSIZE} bytes.")
+
         # support MS methods of connecting locally
         instance = ""
         if "\\" in server:
@@ -1017,7 +1025,6 @@ cdef class MSSQLConnection:
         cdef char *_charset
         # Set the character set name. Without one FreeTDS would use the one of
         # freetds.conf or the locale, which the strings below are not encoded in.
-        charset = charset or 'UTF-8'
         if not self.encode_utf16:
             # FreeTDS can convert only what the client character set can
             # represent, so always use UTF-8. The requested one is still
@@ -1028,6 +1035,7 @@ cdef class MSSQLConnection:
         charset_bytes = charset.encode('utf-8')
         _charset = charset_bytes
         strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
+        self._charset[PYMSSQL_CHARSETBUFSIZE - 1] = 0
         DBSETLCHARSET(login, self._charset)
 
         # FreeTDS converts the user name and password from the client

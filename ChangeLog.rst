@@ -26,6 +26,10 @@ General
 - An empty ``charset`` means ``UTF-8``. Every query used to fail on such a
   connection.
 
+- A ``charset`` name of 100 bytes or more raises ``ValueError``. It used to be
+  copied without its terminating NUL, and FreeTDS read past the end of the
+  buffer.
+
 - ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
   the tests.
 

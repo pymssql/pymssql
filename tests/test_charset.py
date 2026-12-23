@@ -7,7 +7,9 @@ import unittest
 
 import pytest
 
-from .helpers import drop_table, pymssqlconn
+from pymssql import _mssql
+
+from .helpers import closed_local_port, drop_table, pymssqlconn
 
 
 @pytest.mark.mssql_server_required
@@ -79,3 +81,27 @@ class TestLimitedCharset(unittest.TestCase):
         cursor.executemany(query, [(1, 'à'), (2, 'b')], batch_size=10)
         self.conn.commit()
         self.assertEqual(self.fetch_names(), ['éà', 'éb'])
+
+
+@pytest.mark.parametrize("length", [100, 150])
+def test_too_long_charset_name(length):
+    """A name that does not fit the 100-byte buffer of the connection is refused.
+
+    It used to be copied without its terminating NUL, and FreeTDS read past the
+    end of the buffer.
+    """
+    with pytest.raises(ValueError, match="'charset' must be shorter than 100 bytes"):
+        _mssql.connect(server="127.0.0.1", port=str(closed_local_port()),
+                       charset="x" * length)
+
+
+def test_longest_charset_name():
+    """A 99-byte name passes the length check; the connect fails later.
+
+    No such character set exists, so the connect still fails, but not with
+    ValueError. No user name or password is given, as they would be encoded in
+    the charset first.
+    """
+    with pytest.raises((_mssql.MSSQLDatabaseException, _mssql.MSSQLDriverException)):
+        _mssql.connect(server="127.0.0.1", port=str(closed_local_port()),
+                       charset="x" * 99)

@@ -254,6 +254,7 @@ class MSSQLConnection:
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
+        ValueError: *charset* is 100 bytes or longer in UTF-8.
         MSSQLException: *tds_version* is not recognized.
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
