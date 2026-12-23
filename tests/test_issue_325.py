@@ -10,6 +10,7 @@ Issues:
   Azure, which is not.
 """
 
+import time
 import uuid
 
 import pymssql
@@ -21,12 +22,30 @@ pytestmark = pytest.mark.mssql_server_required
 
 SECTION_SIGN = "Pa\u00a7\u00a7w0rd\u00a7"
 
+LOGIN_IN_USE = 15434
+
 
 @pytest.fixture
 def conn():
     # A login must be committed before another connection can use it.
     with pymssqlconn(autocommit=True) as connection:
         yield connection
+
+
+def drop_login(cursor, name, timeout=10):
+    """Drop a login, waiting for the server to end its last session.
+
+    The server may still be ending a session after the client has closed it.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            cursor.execute(f"DROP LOGIN [{name}]")
+            return
+        except pymssql.OperationalError as exc:
+            if exc.args[0] != LOGIN_IN_USE or time.monotonic() > deadline:
+                raise
+        time.sleep(0.1)
 
 
 @pytest.fixture
@@ -48,7 +67,7 @@ def create_login(conn):
 
     yield create
     for name in created:
-        cursor.execute(f"DROP LOGIN [{name}]")
+        drop_login(cursor, name)
 
 
 def assert_logs_in(user, password, **kwargs):
