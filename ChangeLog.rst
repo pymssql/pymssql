@@ -2,6 +2,42 @@ Recent Changes
 ==============
 
 
+Unreleased
+==========
+
+General
+-------
+
+- Server error messages are ``str``, decoded with the connection charset
+  (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
+  ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.
+  ``MSSQLDatabaseException.message`` no longer shows the text as ``b'...'``.
+  ``srvname`` and ``procname`` keep their values: they used to point into
+  buffers of the connection, which later messages overwrite and ``close()``
+  frees.
+
+  Compatibility note: these values used to be ``bytes``. Remove any
+  ``.decode()`` calls on them.
+
+- The user name and password are encoded in the client character set given to
+  FreeTDS. A password with a character such as ``§`` failed to log in when that
+  was not UTF-8 (#626).
+
+- An empty ``charset`` means ``UTF-8``. Every query used to fail on such a
+  connection.
+
+- A ``charset`` name of 100 bytes or more raises ``ValueError``. It used to be
+  copied without its terminating NUL, and FreeTDS read past the end of the
+  buffer.
+
+- A connect that raises before reaching the server frees its login record. An
+  unknown ``charset`` or ``tds_version``, or a user name or password the
+  charset cannot encode, used to leak it.
+
+- ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
+  the tests.
+
+
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
 

@@ -6,7 +6,6 @@ Test queries.
 import pytest
 
 from .helpers import pymssqlconn, drop_table
-from pymssql._mssql import substitute_params
 
 
 @pytest.mark.mssql_server_required
@@ -101,17 +100,3 @@ class Test_609:
         parms = (1500,)
         with self.conn.cursor() as c:
             c.execute(query, parms)
-
-
-    @pytest.mark.xfail(reason="known parser issue")
-    def test_276(self):
-        res = substitute_params('select %s;'.encode('utf-8'), tuple(["Фрязино".encode('utf-16-le')]))
-        assert res == b'select 0x240440044f04370438043d043e042000;'
-        #assert res == b"select '$\x04@\x04O\x047\x048\x04=\x04>\x04';"
-
-        res = substitute_params('select %s;'.encode('utf-8'), tuple(["Фрязино ".encode('utf-16-le')]))
-        assert res == b'select 0x240440044f04370438043d043e042000;'
-        "Фрязино".encode('utf-16-le')
-        '$\x04@\x04O\x047\x048\x04=\x04>\x04'
-        "Фрязино ".encode('utf-16-le')
-        '$\x04@\x04O\x047\x048\x04=\x04>\x04 \x00'

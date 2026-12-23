@@ -19,7 +19,7 @@ from .helpers import DroppingServer, closed_local_port, config
 
 def _dblib_errors(text):
     """Return the set of DB-Library message numbers in an error text."""
-    return {int(n) for n in re.findall(rb"DB-Lib error message (\d+)", text)}
+    return {int(n) for n in re.findall(r"DB-Lib error message (\d+)", text)}
 
 
 def _failed_connect(**kwargs):

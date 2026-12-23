@@ -40,6 +40,27 @@ def closed_local_port():
     return port
 
 
+def rss_kib():
+    """Return the resident set size of this process in KiB.
+
+    Leak tests use it for C memory, which tracemalloc does not see. It uses
+    psutil when installed (CI installs it only where a binary wheel exists),
+    else /proc on Linux, and skips the test when neither is available.
+    """
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        return psutil.Process().memory_info().rss // 1024
+    try:
+        with open("/proc/self/statm") as statm:
+            pages = int(statm.read().split()[1])
+    except OSError:
+        pytest.skip("needs psutil or /proc/self/statm")
+    return pages * os.sysconf("SC_PAGE_SIZE") // 1024
+
+
 class DroppingServer:
     """Local listener that accepts, reads the prelogin packet and hangs up.
 

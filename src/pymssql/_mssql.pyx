@@ -300,12 +300,12 @@ cdef class MSSQLDatabaseException(MSSQLException):
     cdef readonly int state
     #: int: The line number in the batch or procedure that caused the error.
     cdef readonly int line
-    #: bytes: The error message, as returned by *SQL Server*.
-    cdef readonly char *text
-    #: bytes: The name of the server that reported the error.
-    cdef readonly char *srvname
-    #: bytes: The name of the stored procedure that caused the error, or empty.
-    cdef readonly char *procname
+    #: str: The error message, as returned by *SQL Server*.
+    cdef readonly str text
+    #: str: The name of the server that reported the error.
+    cdef readonly str srvname
+    #: str: The name of the stored procedure that caused the error, or empty.
+    cdef readonly str procname
 
     property message:
         """str: The error message with its details, formatted for display.
@@ -682,7 +682,8 @@ cdef class MSSQLConnection:
             * ``'SQLHOST:5000'`` -- the same as above
         user (str): Database user to connect as.
         password (str): The user's password.
-        charset (str): Character set name to set for the connection.
+        charset (str): Character set name to set for the connection. An empty
+            value means ``UTF-8``.
         database (str): The database to use after connecting. By default SQL Server
             selects the default database of the login.
         appname (str): The application name to use for the connection. Defaults
@@ -726,6 +727,7 @@ cdef class MSSQLConnection:
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
+        ValueError: *charset* is 100 bytes or longer in UTF-8.
         MSSQLException: *tds_version* is not recognized.
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
@@ -956,6 +958,14 @@ cdef class MSSQLConnection:
         cdef LOGINREC *login
         cdef RETCODE rtc
         cdef bytes encryption_bytes
+        cdef bytes appname_bytes, charset_bytes, user_bytes, password_bytes
+        cdef bytes dbname_bytes
+        cdef char *appname_cstr
+        cdef char *_charset
+        cdef char *user_cstr
+        cdef char *password_cstr
+        cdef char *dbname_cstr
+        cdef int packet_size
 
         self.use_datetime2 = use_datetime2
         self.encode_utf16 = True
@@ -966,6 +976,13 @@ cdef class MSSQLConnection:
             if encryption not in TDS_ENCRYPTION_OPTIONS:
                 raise ValueError(f"'encryption' option should be one of {TDS_ENCRYPTION_OPTIONS} or None.")
             encryption_bytes = encryption.encode('ascii')
+
+        charset = charset or 'UTF-8'
+        # The name is copied into a buffer of PYMSSQL_CHARSETBUFSIZE bytes,
+        # including its terminating NUL. No character set has a longer name.
+        if len(charset.encode('utf-8')) >= PYMSSQL_CHARSETBUFSIZE:
+            raise ValueError(
+                f"'charset' must be shorter than {PYMSSQL_CHARSETBUFSIZE} bytes.")
 
         # support MS methods of connecting locally
         instance = ""
@@ -989,47 +1006,32 @@ cdef class MSSQLConnection:
         if login == NULL:
             raise MSSQLDriverException("dblogin() failed")
 
-        appname = appname or "pymssql=%s" % __full_version__
-        cdef bytes appname_bytes = appname.encode('utf-8')
-        cdef char *appname_cstr = appname_bytes
-        DBSETLAPP(login, appname_cstr)
+        # Free the login record also when something below raises.
+        try:
+            appname = appname or "pymssql=%s" % __full_version__
+            appname_bytes = appname.encode('utf-8')
+            appname_cstr = appname_bytes
+            DBSETLAPP(login, appname_cstr)
 
-        cdef bytes user_bytes
-        cdef char *user_cstr = NULL
-        if user is not None:
-            user_bytes = user.encode('utf-8')
-            user_cstr = user_bytes
-            DBSETLUSER(login, user_cstr)
+            if tds_version is not None:
+                DBSETLVERSION(login, _tds_ver_str_to_constant(tds_version))
 
-        cdef bytes password_bytes
-        cdef char *password_cstr = NULL
-        if password is not None:
-            password_bytes = password.encode('utf-8')
-            password_cstr = password_bytes
-            DBSETLPWD(login, password_cstr)
+            if encryption is not None:
+                log("[FIX] applying requested FreeTDS encryption level\n")
+                if DBSETLENCRYPTION(login, encryption_bytes) != SUCCEED:
+                    log("[FIX] failed to apply FreeTDS encryption level\n")
+                    raise MSSQLDriverException("DBSETLENCRYPTION() failed")
 
-        if tds_version is not None:
-            DBSETLVERSION(login, _tds_ver_str_to_constant(tds_version))
+            # Let FreeTDS convert to the encoding of the columns, if supported
+            if DBSETLCHARCONV(login, 1) == SUCCEED:
+                self.encode_utf16 = False
+                # There is no way to ask FreeTDS if dbrpcparam() accepts
+                # uniqueidentifier values, but releases supporting this option
+                # have also the fix for it.
+                self.send_uuid_output = True
 
-        if encryption is not None:
-            log("[FIX] applying requested FreeTDS encryption level\n")
-            if DBSETLENCRYPTION(login, encryption_bytes) != SUCCEED:
-                log("[FIX] failed to apply FreeTDS encryption level\n")
-                dbloginfree(login)
-                raise MSSQLDriverException("DBSETLENCRYPTION() failed")
-
-        # Let FreeTDS convert to the encoding of the columns, if supported
-        if DBSETLCHARCONV(login, 1) == SUCCEED:
-            self.encode_utf16 = False
-            # There is no way to ask FreeTDS if dbrpcparam() accepts
-            # uniqueidentifier values, but releases supporting this option
-            # have also the fix for it.
-            self.send_uuid_output = True
-
-        cdef bytes charset_bytes
-        cdef char *_charset
-        # Set the character set name
-        if charset:
+            # Set the character set name. Without one FreeTDS would use the one of
+            # freetds.conf or the locale, which the strings below are not encoded in.
             if not self.encode_utf16:
                 # FreeTDS can convert only what the client character set can
                 # represent, so always use UTF-8. The requested one is still
@@ -1040,36 +1042,46 @@ cdef class MSSQLConnection:
             charset_bytes = charset.encode('utf-8')
             _charset = charset_bytes
             strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
+            self._charset[PYMSSQL_CHARSETBUFSIZE - 1] = 0
             DBSETLCHARSET(login, self._charset)
 
-        # For Python 3, we need to convert unicode to byte strings
-        cdef bytes dbname_bytes
-        cdef char *dbname_cstr
-        cdef int packet_size
-        # Put the DB name in the login LOGINREC because it helps with connections to Azure
-        if database:
-            dbname_bytes = database.encode('utf-8')
-            dbname_cstr = dbname_bytes
-            DBSETLDBNAME(login, dbname_cstr)
+            # FreeTDS converts the user name and password from the client
+            # character set, so encode them in it (#626).
+            if user is not None:
+                user_bytes = user.encode(charset)
+                user_cstr = user_bytes
+                DBSETLUSER(login, user_cstr)
 
-        if read_only:
-            DBSETLREADONLY(login, 1)
+            if password is not None:
+                password_bytes = password.encode(charset)
+                password_cstr = password_bytes
+                DBSETLPWD(login, password_cstr)
 
-        # Set the login timeout
-        # XXX: Currently this will set it application wide :-(
-        dbsetlogintime(login_timeout)
+            # For Python 3, we need to convert unicode to byte strings
+            # Put the DB name in the login LOGINREC because it helps with connections to Azure
+            if database:
+                dbname_bytes = database.encode('utf-8')
+                dbname_cstr = dbname_bytes
+                DBSETLDBNAME(login, dbname_cstr)
 
-        # Errors during dbopen() go to this thread's no-connection state;
-        # start from a clean state so that a message left there earlier (for
-        # example during close()) is not reported as part of this connect.
-        clr_err(None)
+            if read_only:
+                DBSETLREADONLY(login, 1)
 
-        # Connect to the server
-        with nogil:
-            self.dbproc = dbopen(login, server_cstr)
+            # Set the login timeout
+            # XXX: Currently this will set it application wide :-(
+            dbsetlogintime(login_timeout)
 
-        # Frees the login record, can be called immediately after dbopen.
-        dbloginfree(login)
+            # Errors during dbopen() go to this thread's no-connection state;
+            # start from a clean state so that a message left there earlier (for
+            # example during close()) is not reported as part of this connect.
+            clr_err(None)
+
+            # Connect to the server
+            with nogil:
+                self.dbproc = dbopen(login, server_cstr)
+        finally:
+            # Can be called immediately after dbopen().
+            dbloginfree(login)
 
         if self.dbproc == NULL:
             log("_mssql.MSSQLConnection.__init__() -> dbopen() returned NULL")
@@ -2556,15 +2568,24 @@ cdef int maybe_raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
 
     return raise_MSSQLDatabaseException(conn)
 
+cdef str decode_msg(MSSQLConnection conn, const char *msg):
+    # FreeTDS hands over messages in the client character set.
+    cdef bytes raw = msg
+    charset = (conn.charset if conn is not None else None) or 'utf-8'
+    try:
+        return raw.decode(charset, 'replace')
+    except LookupError:
+        return raw.decode('utf-8', 'replace')
+
 cdef int raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
-    error_msg = get_last_msg_str(conn)
+    error_msg = decode_msg(conn, get_last_msg_str(conn))
     if len(error_msg) == 0:
-        error_msg = b"Unknown error"
+        error_msg = "Unknown error"
 
     ex = MSSQLDatabaseException((get_last_msg_no(conn), error_msg))
     (<MSSQLDatabaseException>ex).text = error_msg
-    (<MSSQLDatabaseException>ex).srvname = get_last_msg_srv(conn)
-    (<MSSQLDatabaseException>ex).procname = get_last_msg_proc(conn)
+    (<MSSQLDatabaseException>ex).srvname = decode_msg(conn, get_last_msg_srv(conn))
+    (<MSSQLDatabaseException>ex).procname = decode_msg(conn, get_last_msg_proc(conn))
     (<MSSQLDatabaseException>ex).number = get_last_msg_no(conn)
     (<MSSQLDatabaseException>ex).severity = get_last_msg_severity(conn)
     (<MSSQLDatabaseException>ex).state = get_last_msg_state(conn)
@@ -2900,37 +2921,6 @@ MssqlDatabaseException = MSSQLDatabaseException
 MssqlDriverException = MSSQLDriverException
 #: Deprecated alias of :class:`MSSQLConnection`.
 MssqlConnection = MSSQLConnection
-
-###########################
-## Test Helper Functions ##
-###########################
-
-def test_err_handler(connection, int severity, int dberr, int oserr, dberrstr, oserrstr):
-    """Call the DB-Library error handler and return its side effects; for tests.
-
-    :meta private:
-    """
-    cdef DBPROCESS *dbproc = NULL
-    cdef char *dberrstrc = NULL
-    cdef char *oserrstrc = NULL
-    if dberrstr:
-        dberrstr_byte_string = dberrstr.encode('UTF-8')
-        dberrstrc = dberrstr_byte_string
-    if oserrstr:
-        oserrstr_byte_string = oserrstr.encode('UTF-8')
-        oserrstrc = oserrstr_byte_string
-    if connection:
-        dbproc = (<MSSQLConnection>connection).dbproc
-    results = (
-        err_handler(dbproc, severity, dberr, oserr, dberrstrc, oserrstrc),
-        get_last_msg_str(connection),
-        get_last_msg_no(connection),
-        get_last_msg_severity(connection),
-        get_last_msg_state(connection)
-    )
-    clr_err(connection)
-    return results
-
 
 #####################
 ## Max Connections ##

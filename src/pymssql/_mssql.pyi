@@ -22,8 +22,6 @@ ColumnDescription = tuple[str, int, None, None, None, None, None]
 
 _Row = TypeVar("_Row", default=TupleRow)
 
-ErrorHandlerResult = tuple[int, bytes, int, int, int]
-
 class datetime2(datetime.datetime):
     """A :class:`datetime.datetime` that is sent with ``DATETIME2`` precision.
 
@@ -133,11 +131,11 @@ class MSSQLDatabaseException(MSSQLException):
     @property
     def line(self) -> int: ...
     @property
-    def text(self) -> bytes: ...
+    def text(self) -> str: ...
     @property
-    def srvname(self) -> bytes: ...
+    def srvname(self) -> str: ...
     @property
-    def procname(self) -> bytes: ...
+    def procname(self) -> str: ...
 
 login_timeout: int
 min_error_severity: int
@@ -211,7 +209,8 @@ class MSSQLConnection:
             * ``'SQLHOST:5000'`` -- the same as above
         user (str): Database user to connect as.
         password (str): The user's password.
-        charset (str): Character set name to set for the connection.
+        charset (str): Character set name to set for the connection. An empty
+            value means ``UTF-8``.
         database (str): The database to use after connecting. By default SQL Server
             selects the default database of the login.
         appname (str): The application name to use for the connection. Defaults
@@ -255,6 +254,7 @@ class MSSQLConnection:
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
+        ValueError: *charset* is 100 bytes or longer in UTF-8.
         MSSQLException: *tds_version* is not recognized.
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
@@ -856,20 +856,6 @@ def connect(
 MssqlDatabaseException = MSSQLDatabaseException
 MssqlDriverException = MSSQLDriverException
 MssqlConnection = MSSQLConnection
-
-def test_err_handler(
-    connection: MSSQLConnection | None,
-    severity: int,
-    dberr: int,
-    oserr: int,
-    dberrstr: str | None,
-    oserrstr: str | None,
-) -> ErrorHandlerResult:
-    """Call the DB-Library error handler and return its side effects; for tests.
-
-    :meta private:
-    """
-    ...
 
 def get_max_connections() -> int:
     """Return the maximum number of simultaneous database connections.

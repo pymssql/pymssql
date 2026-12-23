@@ -4,10 +4,7 @@ import gc
 import pymssql
 import pytest
 
-from .helpers import DroppingServer
-
-# Optional test dependency: CI installs it only where a binary wheel exists.
-psutil = pytest.importorskip("psutil")
+from .helpers import DroppingServer, rss_kib
 
 
 @pytest.mark.xfail(reason="Memory test is not stable")
@@ -20,8 +17,7 @@ def test_memory_leak_on_unsuccessful_connect():
     """
     with DroppingServer() as dropper:
         port = str(dropper.port)
-        p = psutil.Process()
-        m0 = p.memory_full_info()
+        m0 = rss_kib()
         for i in range(10):
             gc.collect()
             try:
@@ -30,11 +26,11 @@ def test_memory_leak_on_unsuccessful_connect():
             except:
                 pass
             gc.collect()
-            m1 = p.memory_full_info()
-            duss = m1.uss - m0.uss
-            print(i, "uss=", m1.uss, "duss:", duss)
+            m1 = rss_kib()
+            drss = m1 - m0
+            print(i, "rss KiB=", m1, "drss:", drss)
             if i > 5:
-                assert duss <= 0
+                assert drss <= 0
             m0 = m1
 
 

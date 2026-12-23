@@ -609,7 +609,8 @@ def connect(
             :attr:`_mssql.MSSQLConnection.query_timeout`.
         login_timeout (int): Timeout for connection and login in seconds, default
             ``60``. See the warning below.
-        charset (str): Character set with which to connect to the database.
+        charset (str): Character set with which to connect to the database. An
+            empty value means ``UTF-8``.
         as_dict (bool): Whether rows are returned as dictionaries instead of
             tuples. You can then access columns by 0-based index or by name. See
             the :doc:`examples </pymssql_examples>`.
