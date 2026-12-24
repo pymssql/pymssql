@@ -785,7 +785,9 @@ class MSSQLStoredProcedure:
                 ``SQLMONEY4``, ``SQLMONEYN``, ``SQLNUMERIC``, ``SQLREAL``,
                 ``SQLTEXT``, ``SQLVARBINARY``, ``SQLVARCHAR``, ``SQLUUID``,
                 ``SQLDATE``, ``SQLTIME``, ``SQLDATETIME2`` or
-                ``SQLDATETIMEOFFSET``.
+                ``SQLDATETIMEOFFSET``. Input values too long for the type are sent
+                as NTEXT, TEXT or IMAGE, which SQL Server converts to the type of
+                the parameter, except ``sql_variant``.
             param_name (str): The name of the parameter, in ``"@name"`` form.
                 When ``None``, the parameter is positional.
             output (bool): The direction of the parameter. ``True`` means an

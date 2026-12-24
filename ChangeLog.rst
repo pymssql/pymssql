@@ -71,6 +71,16 @@ General
   ``_mssql.connect()``. SQL Server limits a query to 65,535 packets, so larger
   packets allow larger queries (#627, #805).
 
+- Stored procedure calls no longer fail with "Unknown error" for non-ASCII strings
+  longer than 4000 bytes in UTF-8, and no longer truncate input arguments longer
+  than 8000 bytes with older FreeTDS versions (#275). Non-ASCII strings longer than
+  4000 characters need TDS 7.2 or later. Output parameters keep their limits.
+
+  Compatibility note: such non-ASCII strings are now sent as Unicode, so SQL Server
+  rejects XML in them that declares an encoding like ``windows-1252``, as it does
+  for shorter strings. A non-ASCII string longer than 4000 characters is an error
+  for a ``sql_variant`` parameter.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

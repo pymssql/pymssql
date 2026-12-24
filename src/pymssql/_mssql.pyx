@@ -47,6 +47,9 @@ cdef enum: TDS_MAX_PACKETS_PER_BATCH = 65535
 cdef enum: TDS_PACKET_HEADER_SIZE = 8
 cdef enum: TDS_ALL_HEADERS_SIZE = 22
 
+# The NVARCHAR type of the TDS protocol; sybdb.h does not define it.
+cdef enum: TDS_NVARCHAR = 231
+
 #: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are tuples.
 ROW_FORMAT_TUPLE = 1
 #: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are dicts keyed
@@ -2369,7 +2372,9 @@ cdef class MSSQLStoredProcedure:
                 ``SQLMONEY4``, ``SQLMONEYN``, ``SQLNUMERIC``, ``SQLREAL``,
                 ``SQLTEXT``, ``SQLVARBINARY``, ``SQLVARCHAR``, ``SQLUUID``,
                 ``SQLDATE``, ``SQLTIME``, ``SQLDATETIME2`` or
-                ``SQLDATETIMEOFFSET``.
+                ``SQLDATETIMEOFFSET``. Input values too long for the type are sent
+                as NTEXT, TEXT or IMAGE, which SQL Server converts to the type of
+                the parameter, except ``sql_variant``.
             param_name (str): The name of the parameter, in ``"@name"`` form.
                 When ``None``, the parameter is positional.
             output (bool): The direction of the parameter. ``True`` means an
@@ -2414,6 +2419,26 @@ cdef class MSSQLStoredProcedure:
             if dbtype == SQLINTN:
                 dbtype = SQLINT4
 
+        # A VARCHAR or VARBINARY parameter holds at most 8000 bytes; older FreeTDS
+        # versions truncate longer values. Send such input values as TEXT or IMAGE,
+        # which SQL Server converts to the type of the parameter.
+        # FreeTDS sends a string of up to 4000 bytes as NVARCHAR and a longer one
+        # as VARCHAR, which fails for characters that are not in the code page of
+        # the server. Send a non-ASCII string as NVARCHAR if it fits in 4000 UTF-16
+        # characters, else as NTEXT, which cannot be converted to sql_variant.
+        # Before TDS 7.2 FreeTDS 1.6.3 truncates NTEXT, so don't use it there.
+        if data != NULL and not output and not null:
+            if dbtype in (SQLVARCHAR, SQLCHAR):
+                if length > 4000 and isinstance(value, str) and not value.isascii():
+                    if len(value.encode('utf-16-le')) <= 8000:
+                        dbtype = TDS_NVARCHAR
+                    elif self.conn.tds_version >= 7.2:
+                        dbtype = SYBNTEXT
+                elif length > 8000:
+                    dbtype = SQLTEXT
+            elif dbtype in (SQLVARBINARY, SQLBINARY) and length > 8000:
+                dbtype = SQLIMAGE
+
         # Store the converted parameter in our parameter list so we can
         # free() it later.
         if data != NULL:
@@ -2427,13 +2452,13 @@ cdef class MSSQLStoredProcedure:
         # We may need to set the data length depending on the type being
         # passed to the server here.
         if dbtype in (SQLVARCHAR, SQLCHAR, SQLTEXT, SQLBINARY,
-            SQLVARBINARY, SQLIMAGE):
+            SQLVARBINARY, SQLIMAGE, SYBNTEXT, TDS_NVARCHAR):
             if null or data == NULL:
                 length = 0
                 if not output:
                     max_length = -1
             # only set the length for strings, binary may contain NULLs
-            elif dbtype in (SQLVARCHAR, SQLCHAR, SQLTEXT):
+            elif dbtype in (SQLVARCHAR, SQLCHAR, SQLTEXT, SYBNTEXT, TDS_NVARCHAR):
                 length = strlen(<char *>data)
         else:
             # Fixed length data type

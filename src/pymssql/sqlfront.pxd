@@ -155,6 +155,7 @@ cdef extern from "sqlfront.h":
         SYBNUMERIC
         SYBREAL
         SYBTEXT
+        SYBNTEXT
         SYBVARBINARY
         SYBVARCHAR
         SYBMSDATE
