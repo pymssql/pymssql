@@ -599,7 +599,8 @@ cdef class Cursor:
         the values that were passed until :meth:`nextset` has returned ``None``. Do
         not run another query, commit or roll back on the connection before that.
         The attribute itself is ``None`` if the last operation was not
-        :meth:`callproc`.
+        :meth:`callproc` or if the call failed, except because of a bad decimal
+        output parameter; see :meth:`callproc`.
 
         A pymssql extension to the DB-API 2.0.
 
@@ -617,8 +618,8 @@ cdef class Cursor:
         It is the same counter as :attr:`rowcount`. Each row returned by iterating
         over the cursor increments it by one. :meth:`fetchone`, :meth:`fetchmany`
         and :meth:`fetchall` set it to the number of affected rows when they reach
-        the end of the result set. :meth:`execute` sets it to the number of rows
-        affected so far, and :meth:`nextset` sets it to 0.
+        the end of the result set. :meth:`execute` and :meth:`callproc` set it to
+        the number of rows affected so far, and :meth:`nextset` sets it to 0.
 
         A pymssql extension to the DB-API 2.0.
 
@@ -711,6 +712,7 @@ cdef class Cursor:
             DatabaseError: The server reported an error.
         """
         self.description = None
+        self._rownumber = 0
         self._returnvalue = None
         self._proc = None
         try:
@@ -739,6 +741,7 @@ cdef class Cursor:
                     self._returnvalue = proc._return_status
                 raise
             self.description = self._source._conn.get_header()
+            self._rownumber = self._source._conn.rows_affected
         except _mssql.MSSQLDatabaseException, e:
             raise _database_error(DatabaseError, e)
         except _mssql.MSSQLDriverException, e:
