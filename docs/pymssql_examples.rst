@@ -262,10 +262,22 @@ db-lib.
             END
             """)
             cursor.callproc('FindPerson', ('Jane Doe',))
-            # you must call commit() to persist your data if you don't set autocommit to True
-            conn.commit()
             for row in cursor:
                 print("ID=%d, Name=%s" % (row['id'], row['name']))
+            # commit() discards rows that have not been read yet, so call it after the loop;
+            # you must call commit() to persist your data if you don't set autocommit to True
+            conn.commit()
+
+The server sends output parameters and the return status after all result sets. Read
+them when ``nextset()`` has returned ``None``::
+
+    cursor.callproc('my_proc', (5, pymssql.output(int)))
+    rows = cursor.fetchall()
+    while cursor.nextset():
+        pass
+    print(cursor.proc_params, cursor.returnvalue)
+
+Do not run another query, commit or roll back on the connection before that.
 
 .. note::
 

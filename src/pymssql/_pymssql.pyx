@@ -518,6 +518,7 @@ cdef class Cursor:
     cdef int _rownumber
     cdef bool as_dict
     cdef object _returnvalue
+    cdef object _proc
     cdef int _arraysize
 
     property connection:
@@ -551,12 +552,34 @@ cdef class Cursor:
     property returnvalue:
         """The return status of the stored procedure run by :meth:`callproc`.
 
-        ``None`` before :meth:`callproc` is called.
+        ``None`` if the last operation was not :meth:`callproc`. The server sends
+        the status after all result sets, so for a procedure that returns rows it is
+        ``None`` until :meth:`nextset` has returned ``None``.
 
         A pymssql extension to the DB-API 2.0.
         """
         def __get__(self):
             return self._returnvalue
+
+    property proc_params:
+        """tuple: The parameters of the last :meth:`callproc`, in order.
+
+        Output parameters have the values the procedure returned. The server sends
+        them after all result sets, so for a procedure that returns rows they keep
+        the values that were passed until :meth:`nextset` has returned ``None``. Do
+        not run another query, commit or roll back on the connection before that.
+        The attribute itself is ``None`` if the last operation was not
+        :meth:`callproc`.
+
+        A pymssql extension to the DB-API 2.0.
+
+        .. versionadded:: 2.4.9
+        """
+        def __get__(self):
+            if self._proc is None:
+                return None
+            params = self._proc.parameters
+            return tuple([params[p] for p in params])
 
     property rownumber:
         """int: A row counter that iteration over the cursor increments.
@@ -609,6 +632,7 @@ cdef class Cursor:
         self.description = None
         self._rownumber = 0
         self._returnvalue = None
+        self._proc = None
         self.as_dict = as_dict
         self.arraysize = arraysize
 
@@ -633,9 +657,11 @@ cdef class Cursor:
         """Call a stored procedure.
 
         Wrap a parameter in :class:`output` to bind it as an output parameter.
-        After the call, :attr:`returnvalue` holds the return status of the
-        procedure, and its first result set, if any, can be fetched as after
-        :meth:`execute`.
+        After the call the first result set of the procedure, if any, can be
+        fetched as after :meth:`execute`. The server sends the values of output
+        parameters and the return status after all result sets: when
+        :meth:`nextset` has returned ``None``, read them from :attr:`proc_params`
+        and :attr:`returnvalue`.
 
         Args:
             procname (str): The name of the procedure to call.
@@ -643,7 +669,8 @@ cdef class Cursor:
 
         Returns:
             tuple: The input *parameters*, with the values of output parameters
-            replaced by the values the procedure returned.
+            replaced by the values the procedure returned, if it returned no
+            rows.
 
         Raises:
             InterfaceError: The cursor or its connection is closed, or the driver
@@ -651,6 +678,7 @@ cdef class Cursor:
             DatabaseError: The server reported an error.
         """
         self._returnvalue = None
+        self._proc = None
         try:
             proc = self._source._conn.init_procedure(procname)
             for parameter in parameters:
@@ -673,7 +701,8 @@ cdef class Cursor:
             raise DatabaseError, e.args[0]
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
-        return tuple([proc.parameters[p] for p in proc.parameters])
+        self._proc = proc
+        return self.proc_params
 
     def close(self):
         """Close the cursor.
@@ -681,6 +710,7 @@ cdef class Cursor:
         The cursor is unusable from this point. The connection stays open.
         """
         self.conn = None
+        self._proc = None
         self.description = None
 
     def execute(self, operation, params=NoParams):
@@ -722,6 +752,8 @@ cdef class Cursor:
         """
         self.description = None
         self._rownumber = 0
+        self._returnvalue = None
+        self._proc = None
 
         try:
             self._source._conn.execute_query(operation, params)
@@ -776,6 +808,8 @@ cdef class Cursor:
         """
         self.description = None
         self._rownumber = -1
+        self._returnvalue = None
+        self._proc = None
         if batch_size == -1:
             batch_size = self.arraysize
         if batch_size == 1:
@@ -804,6 +838,10 @@ cdef class Cursor:
         """
         try:
             if not self._source._conn.nextresult():
+                if self._proc is not None:
+                    status = self._proc.read_outputs()
+                    if status is not None:
+                        self._returnvalue = status
                 return None
             self._rownumber = 0
             self.description = self._source._conn.get_header()

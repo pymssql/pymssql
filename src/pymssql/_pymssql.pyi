@@ -315,9 +315,28 @@ class Cursor(Generic[_Row]):
     def returnvalue(self) -> int | None:
         """The return status of the stored procedure run by :meth:`callproc`.
 
-        ``None`` before :meth:`callproc` is called.
+        ``None`` if the last operation was not :meth:`callproc`. The server sends
+        the status after all result sets, so for a procedure that returns rows it is
+        ``None`` until :meth:`nextset` has returned ``None``.
 
         A pymssql extension to the DB-API 2.0.
+        """
+        ...
+
+    @property
+    def proc_params(self) -> TupleRow | None:
+        """tuple: The parameters of the last :meth:`callproc`, in order.
+
+        Output parameters have the values the procedure returned. The server sends
+        them after all result sets, so for a procedure that returns rows they keep
+        the values that were passed until :meth:`nextset` has returned ``None``. Do
+        not run another query, commit or roll back on the connection before that.
+        The attribute itself is ``None`` if the last operation was not
+        :meth:`callproc`.
+
+        A pymssql extension to the DB-API 2.0.
+
+        .. versionadded:: 2.4.9
         """
         ...
 
@@ -383,9 +402,11 @@ class Cursor(Generic[_Row]):
         """Call a stored procedure.
 
         Wrap a parameter in :class:`output` to bind it as an output parameter.
-        After the call, :attr:`returnvalue` holds the return status of the
-        procedure, and its first result set, if any, can be fetched as after
-        :meth:`execute`.
+        After the call the first result set of the procedure, if any, can be
+        fetched as after :meth:`execute`. The server sends the values of output
+        parameters and the return status after all result sets: when
+        :meth:`nextset` has returned ``None``, read them from :attr:`proc_params`
+        and :attr:`returnvalue`.
 
         Args:
             procname (str): The name of the procedure to call.
@@ -393,7 +414,8 @@ class Cursor(Generic[_Row]):
 
         Returns:
             tuple: The input *parameters*, with the values of output parameters
-            replaced by the values the procedure returned.
+            replaced by the values the procedure returned, if it returned no
+            rows.
 
         Raises:
             InterfaceError: The cursor or its connection is closed, or the driver

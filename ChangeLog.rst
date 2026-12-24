@@ -90,6 +90,17 @@ General
   Compatibility note: it used to raise ``_mssql.MSSQLDriverException``, which is not
   a ``pymssql.Error``.
 
+- Output parameters and the return status of a stored procedure that returns rows
+  are available after ``Cursor.nextset()`` has returned ``None``: read them from
+  the new attribute ``Cursor.proc_params`` and from ``Cursor.returnvalue``. The
+  server sends them after the rows, so the result of ``callproc()`` still
+  has the values that were passed (#714, #746). ``execute()`` and
+  ``executemany()`` reset both attributes to ``None``.
+
+  Compatibility note: until then ``Cursor.returnvalue`` and the result of
+  ``_mssql.MSSQLStoredProcedure.execute()`` are ``None``. They used to be 0,
+  whatever the procedure returned.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

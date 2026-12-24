@@ -24,6 +24,9 @@ cdef class MSSQLConnection:
     cdef DBPROCESS *dbproc
     # The MSSQLStoredProcedure prepared last; only compared, never dereferenced.
     cdef void *prepared_call
+    # Counts queries and procedure calls, to tell whose results are current.
+    # select_db() is not counted: it fails while results are pending and keeps them.
+    cdef unsigned long request_count
     cdef int last_msg_no
     cdef int last_msg_severity
     cdef int last_msg_state
@@ -79,5 +82,6 @@ cdef class MSSQLStoredProcedure:
     cdef int param_count
     cdef bool had_positional
     cdef list output_indexes
+    cdef unsigned long request_id
     cdef dict params
     cdef _mssql_parameter_node *params_list

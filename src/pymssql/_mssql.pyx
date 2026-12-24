@@ -1846,6 +1846,7 @@ cdef class MSSQLConnection:
                 sys.stderr.write("#%s#\n" % query_string)
 
             # Prepare the query buffer
+            self.request_count += 1
             dbcmd(self.dbproc, query_string_cstr)
 
             # Execute the query
@@ -2312,7 +2313,8 @@ cdef class MSSQLStoredProcedure:
 
         Each value is stored under its 0-based position and, if it has one, under
         its name. After :meth:`execute` the values of output parameters are
-        replaced with the values the procedure returned.
+        replaced with the values the procedure returned; if it returned rows, see
+        :meth:`read_outputs`.
         """
         def __get__(self):
             return self.params
@@ -2522,20 +2524,18 @@ cdef class MSSQLStoredProcedure:
     def execute(self):
         """Run the stored procedure.
 
-        Afterwards the values of output parameters are available in
-        :attr:`parameters`, and the procedure's result sets can be read from the
-        connection.
+        Afterwards the procedure's result sets can be read from the connection. If
+        there are none, the values of output parameters are available in
+        :attr:`parameters`; otherwise see :meth:`read_outputs`.
 
         Returns:
-            int: The return status of the procedure.
+            int: The return status of the procedure, or ``None`` if the procedure
+            returned rows, as the server sends the status after them.
 
         Raises:
             MSSQLDatabaseException: The server reported an error.
         """
         cdef RETCODE rtc
-        cdef int output_count, i, type, length
-        cdef char *param_name_bytes
-        cdef BYTE *data
         log("_mssql.MSSQLStoredProcedure.execute()")
 
         assert_prepared(self)
@@ -2545,6 +2545,8 @@ cdef class MSSQLStoredProcedure:
         db_cancel(self.conn)
 
         # Send the RPC request
+        self.conn.request_count += 1
+        self.request_id = self.conn.request_count
         with nogil:
             rtc = dbrpcsend(self.dbproc)
         check_cancel_and_raise(rtc, self.conn)
@@ -2554,6 +2556,38 @@ cdef class MSSQLStoredProcedure:
         rtc = db_sqlok(self.dbproc)
 
         check_cancel_and_raise(rtc, self.conn)
+
+        return self.read_outputs()
+
+    def read_outputs(self):
+        """Store the values of output parameters in :attr:`parameters`.
+
+        The server sends them after all result sets. :meth:`execute` calls this
+        method, which is enough for a procedure that returns no rows. For other
+        procedures call it again when :meth:`MSSQLConnection.nextresult` has
+        returned ``None``.
+
+        Returns:
+            int: The return status of the procedure, or ``None`` if the server has
+            not sent it yet or the connection has been used for another query.
+
+        Raises:
+            MSSQLDriverException: The connection is closed.
+
+        .. versionadded:: 2.4.9
+        """
+        cdef int output_count, i, type, length
+        cdef char *param_name_bytes
+        cdef BYTE *data
+        log("_mssql.MSSQLStoredProcedure.read_outputs()")
+
+        # close() frees the DBPROCESS.
+        assert_connected(self.conn)
+        if self.request_id == 0 or self.request_id != self.conn.request_count:
+            # Not executed yet, or the results on the connection are not those of
+            # this call.
+            log("_mssql.MSSQLStoredProcedure.read_outputs(): no results of this call")
+            return None
 
         # Need to call this regardless of whether or not there are output
         # parameters in order for the return status to be correct.
@@ -2580,7 +2614,7 @@ cdef class MSSQLStoredProcedure:
                 self.params[self.output_indexes[i-1]] = value
 
         # Get the return value from the procedure ready for return.
-        return dbretstatus(self.dbproc)
+        return dbretstatus(self.dbproc) if dbhasretstat(self.dbproc) else None
 
 
 cdef int assert_prepared(MSSQLStoredProcedure proc) except -1:

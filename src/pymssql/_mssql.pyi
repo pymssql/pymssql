@@ -755,7 +755,8 @@ class MSSQLStoredProcedure:
 
         Each value is stored under its 0-based position and, if it has one, under
         its name. After :meth:`execute` the values of output parameters are
-        replaced with the values the procedure returned.
+        replaced with the values the procedure returned; if it returned rows, see
+        :meth:`read_outputs`.
         """
         ...
 
@@ -812,18 +813,38 @@ class MSSQLStoredProcedure:
         """
         ...
 
-    def execute(self) -> int:
+    def execute(self) -> int | None:
         """Run the stored procedure.
 
-        Afterwards the values of output parameters are available in
-        :attr:`parameters`, and the procedure's result sets can be read from the
-        connection.
+        Afterwards the procedure's result sets can be read from the connection. If
+        there are none, the values of output parameters are available in
+        :attr:`parameters`; otherwise see :meth:`read_outputs`.
 
         Returns:
-            int: The return status of the procedure.
+            int: The return status of the procedure, or ``None`` if the procedure
+            returned rows, as the server sends the status after them.
 
         Raises:
             MSSQLDatabaseException: The server reported an error.
+        """
+        ...
+
+    def read_outputs(self) -> int | None:
+        """Store the values of output parameters in :attr:`parameters`.
+
+        The server sends them after all result sets. :meth:`execute` calls this
+        method, which is enough for a procedure that returns no rows. For other
+        procedures call it again when :meth:`MSSQLConnection.nextresult` has
+        returned ``None``.
+
+        Returns:
+            int: The return status of the procedure, or ``None`` if the server has
+            not sent it yet or the connection has been used for another query.
+
+        Raises:
+            MSSQLDriverException: The connection is closed.
+
+        .. versionadded:: 2.4.9
         """
         ...
 
