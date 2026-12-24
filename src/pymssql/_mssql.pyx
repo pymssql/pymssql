@@ -3022,14 +3022,15 @@ cdef _quote_data(data, use_datetime2=False, charset='utf8'):
 # Text in which a placeholder is not replaced: string literals, quoted names and
 # comments. An unterminated one extends to the end of the query. '' in a literal
 # reads as two adjacent literals. There are no repeated groups over single
-# characters, as they take much memory for long literals. Nested comments, which
-# T-SQL allows, are not recognized.
+# characters, as they take much memory for long literals. Only the start of a
+# block comment is matched, because T-SQL allows comments inside comments:
+# _comment_end() finds the end.
 _PROTECTED_SQL = (
     r"'[^']*(?:'|\Z)"
     r'|"[^"]*(?:"|\Z)'
     r'|\[[^\]]*(?:\]\][^\]]*)*(?:\]|\Z)'
     r'|--[^\r\n]*'
-    r'|/\*.*?(?:\*/|\Z)'
+    r'|/\*'
 )
 # Group 1 is the placeholder, None for protected text; group 2 of the name
 # patterns is the key. The str patterns are for client charsets such as CP932,
@@ -3042,12 +3043,27 @@ _re_pos_param_str = re.compile(_POS_PARAM, re.DOTALL)
 _re_name_param_str = re.compile(_NAME_PARAM, re.DOTALL)
 _re_pos_placeholder = re.compile(br'%[sd]')
 _re_name_placeholder = re.compile(br'%\(([^\)]+)\)[sd]')
+# Group 1 is the start of a comment, None for the end.
+_re_comment_mark = re.compile(br'(/\*)|\*/')
+_re_comment_mark_str = re.compile(r'(/\*)|\*/')
 
 cdef bytes _query_bytes(piece, charset):
     """Return a piece of a query, which is bytes or text, as bytes."""
     if isinstance(piece, bytes):
         return piece
     return piece.encode(charset, 'surrogateescape')
+
+cdef Py_ssize_t _comment_end(source, Py_ssize_t pos, comment_mark):
+    """
+    Return the position after the block comment whose text starts at pos, that is
+    after its '/*'. An unterminated comment extends to the end of the query.
+    """
+    cdef Py_ssize_t depth = 1
+    for mark in comment_mark.finditer(source, pos):
+        depth += 1 if mark.group(1) is not None else -1
+        if depth == 0:
+            return mark.end()
+    return len(source)
 
 cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8'):
 
@@ -3064,7 +3080,8 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
     # Copy the query piece by piece, so that the values are not searched again.
     cdef list parts = []
     cdef list ignored = []
-    cdef Py_ssize_t pos = 0
+    cdef Py_ssize_t pos = 0         # end of the text copied to parts
+    cdef Py_ssize_t search_pos = 0  # end of the text searched
     cdef Py_ssize_t used = 0
     cdef bint by_name = isinstance(params, dict)
     cdef bint as_text = codecs.lookup(charset).name != 'utf-8'
@@ -3072,15 +3089,24 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
     if as_text:
         source = toformat.decode(charset, 'surrogateescape')
         pattern = _re_name_param_str if by_name else _re_pos_param_str
+        comment_start, comment_mark = '/*', _re_comment_mark_str
     else:
         source = toformat
         pattern = _re_name_param if by_name else _re_pos_param
+        comment_start, comment_mark = b'/*', _re_comment_mark
 
     used_keys = set()
-    for match in pattern.finditer(source):
+    while True:
+        match = pattern.search(source, search_pos)
+        if match is None:
+            break
+        search_pos = match.end()
         if match.group(1) is None:
+            if match.group() == comment_start:
+                search_pos = _comment_end(source, search_pos, comment_mark)
             placeholders = _re_name_placeholder if by_name else _re_pos_placeholder
-            ignored.extend(placeholders.findall(_query_bytes(match.group(), charset)))
+            protected = source[match.start():search_pos]
+            ignored.extend(placeholders.findall(_query_bytes(protected, charset)))
             continue
         if by_name:
             """ name based substitution """

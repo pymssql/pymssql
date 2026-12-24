@@ -751,8 +751,7 @@ cdef class Cursor:
         special meaning, so you can use it as usual in your query, for example
         with the ``LIKE`` operator. See the :doc:`examples </pymssql_examples>`.
         With *params*, placeholders inside string literals, quoted names and
-        comments are left alone, so ``LIKE '%summary%'`` works there too. Comments
-        inside comments are not supported in such a query.
+        comments are left alone, so ``LIKE '%summary%'`` works there too.
 
         You must call :meth:`Connection.commit` after ``execute()`` or your data
         will not be persisted in the database, unless autocommit is on (see
