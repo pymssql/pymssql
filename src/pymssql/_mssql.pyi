@@ -609,6 +609,15 @@ class MSSQLConnection:
         """
         ...
 
+    def execute_many(
+        self, query_string: str, seq_of_parameters: Sequence[QueryParams], batch_size: int
+    ) -> None:
+        """Alias of :meth:`executemany`, named like the other ``execute_*`` methods.
+
+        .. versionadded:: 2.4.9
+        """
+        ...
+
     def get_header(self) -> tuple[ColumnDescription, ...] | None:
         """Return the DB-API compliant description of the current result.
 

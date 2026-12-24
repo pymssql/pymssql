@@ -1886,6 +1886,13 @@ cdef class MSSQLConnection:
             self.format_and_run_query(query_string_bytes, NoParams, True)
             self.get_result()
 
+    def execute_many(self, query_string, seq_of_parameters, batch_size):
+        """Alias of :meth:`executemany`, named like the other ``execute_*`` methods.
+
+        .. versionadded:: 2.4.9
+        """
+        return self.executemany(query_string, seq_of_parameters, batch_size)
+
     def get_header(self):
         """Return the DB-API compliant description of the current result.
 
