@@ -147,7 +147,8 @@ cdef class output:
         result, so with ``Decimal('0')`` the server rounds 1.50 to 2. Without a value
         the result is exact if the procedure declares the parameter as ``decimal`` or
         ``numeric``. A ``money`` result is rounded to 2 decimals and a ``float`` result
-        to 6 digits then; pass a value with enough decimals, e.g. ``Decimal('0.0000')``.
+        to 6 digits then. For ``money`` pass ``Decimal('0.0000')`` to avoid that; the
+        procedure gets 0 instead of NULL. For ``float`` use ``output(float)``.
 
     Example:
         >>> cursor.callproc('CountPersons', ('John', pymssql.output(int)))
@@ -704,6 +705,9 @@ cdef class Cursor:
         Raises:
             InterfaceError: The cursor or its connection is closed, or the driver
                 failed, for example because of a parameter of an unsupported type.
+                If the value of a decimal output parameter is not a finite number,
+                it is ``None`` in :attr:`proc_params`, which has the other values,
+                and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
         """
         self._returnvalue = None
@@ -724,7 +728,13 @@ cdef class Cursor:
 
                 proc.bind(param_value, db_type, output=param_output)
 
-            self._returnvalue = proc.execute()
+            try:
+                self._returnvalue = proc.execute()
+            except _mssql.MSSQLDriverException:
+                # An output value is bad. Keep the others and the return status.
+                self._proc = proc
+                self._returnvalue = proc._return_status
+                raise
             self.description = self._source._conn.get_header()
         except _mssql.MSSQLDatabaseException, e:
             raise _database_error(DatabaseError, e)
@@ -864,13 +874,17 @@ cdef class Cursor:
 
         Raises:
             InterfaceError: The cursor or its connection is closed, or the driver
-                failed.
+                failed. For a bad decimal output parameter see :meth:`callproc`.
             OperationalError: The server reported an error.
         """
         try:
             if not self._source._conn.nextresult():
                 if self._proc is not None:
-                    status = self._proc.read_outputs()
+                    try:
+                        status = self._proc.read_outputs()
+                    except _mssql.MSSQLDriverException:
+                        self._returnvalue = self._proc._return_status
+                        raise
                     if status is not None:
                         self._returnvalue = status
                 return None

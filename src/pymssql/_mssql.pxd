@@ -85,6 +85,7 @@ cdef class MSSQLStoredProcedure:
     cdef bool had_positional
     cdef list output_indexes
     cdef set decimal_outputs
+    cdef readonly object _return_status
     cdef unsigned long request_id
     cdef dict params
     cdef _mssql_parameter_node *params_list

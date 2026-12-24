@@ -126,7 +126,15 @@ General
   ``params=None`` without a placeholder outside quotes: the query is sent unchanged.
 
 - ``pymssql.output(decimal.Decimal)`` works without a starting value. It used to
-  fail with DB-Library error 20113.
+  fail with DB-Library error 20113. The result is exact for ``decimal`` and
+  ``numeric`` parameters, but a ``money`` result is rounded to 2 decimals and a
+  ``float`` result to 6 digits. To avoid that use
+  ``pymssql.output(Decimal, Decimal('0.0000'))`` for ``money``, which sends 0 instead
+  of NULL, and ``pymssql.output(float)`` for ``float``.
+
+- ``_mssql.MSSQLStoredProcedure.bind()`` with ``output=True`` and ``null=True`` no
+  longer rounds the result of a ``SQLDECIMAL`` or ``SQLNUMERIC`` parameter to an
+  integer.
 
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov

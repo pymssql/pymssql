@@ -814,7 +814,7 @@ class MSSQLStoredProcedure:
                 The number of decimals of a ``SQLDECIMAL`` or ``SQLNUMERIC`` value
                 is that of the result. The result of a NULL one is received as
                 text, which is exact for ``decimal`` parameters of the procedure.
-            null (bool): Send NULL as the value of this input parameter.
+            null (bool): Send NULL as the value of this parameter.
             max_length (int): The maximum length of the data returned in this
                 parameter by the stored procedure.
 
@@ -856,7 +856,8 @@ class MSSQLStoredProcedure:
 
         Raises:
             MSSQLDriverException: The connection is closed, or the value of a decimal
-                output parameter is not a number.
+                output parameter is not a finite number. In the latter case the
+                value is ``None`` and the other values are stored.
 
         .. versionadded:: 2.4.9
         """

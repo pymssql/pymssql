@@ -75,7 +75,8 @@ class output:
         result, so with ``Decimal('0')`` the server rounds 1.50 to 2. Without a value
         the result is exact if the procedure declares the parameter as ``decimal`` or
         ``numeric``. A ``money`` result is rounded to 2 decimals and a ``float`` result
-        to 6 digits then; pass a value with enough decimals, e.g. ``Decimal('0.0000')``.
+        to 6 digits then. For ``money`` pass ``Decimal('0.0000')`` to avoid that; the
+        procedure gets 0 instead of NULL. For ``float`` use ``output(float)``.
 
     Example:
         >>> cursor.callproc('CountPersons', ('John', pymssql.output(int)))
@@ -427,6 +428,9 @@ class Cursor(Generic[_Row]):
         Raises:
             InterfaceError: The cursor or its connection is closed, or the driver
                 failed, for example because of a parameter of an unsupported type.
+                If the value of a decimal output parameter is not a finite number,
+                it is ``None`` in :attr:`proc_params`, which has the other values,
+                and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
         """
         ...
@@ -525,7 +529,7 @@ class Cursor(Generic[_Row]):
 
         Raises:
             InterfaceError: The cursor or its connection is closed, or the driver
-                failed.
+                failed. For a bad decimal output parameter see :meth:`callproc`.
             OperationalError: The server reported an error.
         """
         ...

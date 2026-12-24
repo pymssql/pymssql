@@ -4,8 +4,9 @@ from decimal import Decimal
 
 import pymssql
 import pytest
+from pymssql import _mssql
 
-from .helpers import pymssqlconn
+from .helpers import mssqlconn, pymssqlconn
 
 pytestmark = pytest.mark.mssql_server_required
 
@@ -51,8 +52,82 @@ def test_procedure_that_returns_rows(cursor):
     assert cursor.proc_params == (Decimal("1.25"),)
 
 
-def test_result_that_is_not_a_number(cursor):
-    cursor.execute("CREATE PROCEDURE #p @out varchar(9) OUTPUT AS SET @out = 'abc'")
+@pytest.mark.parametrize("sql_type, value, rounded", [
+    ("money", "1234567.8951", "1234567.90"),
+    ("float", "1234567.891", "1234570"),
+])
+def test_other_types_need_a_value_with_decimals(cursor, sql_type, value, rounded):
+    cursor.execute(f"CREATE PROCEDURE #p @out {sql_type} OUTPUT AS SET @out = {value}")
 
-    with pytest.raises(pymssql.InterfaceError, match="not a number: 'abc'"):
-        cursor.callproc("#p", (pymssql.output(Decimal),))
+    assert cursor.callproc("#p", (pymssql.output(Decimal),)) == (Decimal(rounded),)
+
+    parameter = pymssql.output(Decimal, Decimal("0.0000"))
+    assert cursor.callproc("#p", (parameter,)) == (Decimal(value),)
+
+
+@pytest.mark.parametrize("text", ["", " ", "abc", "NaN", "Infinity", "1_0"])
+def test_result_that_is_not_a_number(cursor, text):
+    cursor.execute("CREATE PROCEDURE #p @in int, @out varchar(9) OUTPUT AS "
+                   f"SET @out = '{text}'")
+
+    with pytest.raises(pymssql.InterfaceError, match=f"parameter 2 is not a number: '{text}'"):
+        cursor.callproc("#p", (1, pymssql.output(Decimal)))
+
+
+@pytest.mark.parametrize("returns_rows", [False, True])
+def test_cursor_keeps_other_results_if_one_is_not_a_number(cursor, returns_rows):
+    cursor.execute("CREATE PROCEDURE #p @bad varchar(9) OUTPUT, @good decimal(9,2) OUTPUT AS "
+                   + ("SELECT 1; " if returns_rows else "")
+                   + "SELECT @bad = 'abc', @good = 1.25; RETURN 7")
+    parameters = (pymssql.output(Decimal), pymssql.output(Decimal))
+
+    if returns_rows:
+        cursor.callproc("#p", parameters)
+        assert cursor.fetchall() == [(1,)]
+    with pytest.raises(pymssql.InterfaceError, match="parameter 1 is not a number: 'abc'"):
+        if returns_rows:
+            cursor.nextset()
+        else:
+            cursor.callproc("#p", parameters)
+
+    assert cursor.proc_params == (None, Decimal("1.25"))
+    assert cursor.returnvalue == 7
+
+
+@pytest.fixture
+def connection():
+    with mssqlconn() as connection:
+        yield connection
+
+
+@pytest.mark.parametrize("dbtype", [_mssql.SQLDECIMAL, _mssql.SQLNUMERIC])
+@pytest.mark.parametrize("value, null", [(None, False), (Decimal("5"), True)])
+def test_named_parameter(connection, dbtype, value, null):
+    connection.execute_non_query(
+        "CREATE PROCEDURE #p @in int, @out decimal(9,2) OUTPUT, @was_null int OUTPUT AS "
+        "SELECT @was_null = IIF(@out IS NULL, 1, 0), @out = @in + 0.25")
+
+    proc = connection.init_procedure("#p")
+    proc.bind(1, _mssql.SQLINT4, "@in")
+    proc.bind(value, dbtype, "@out", output=True, null=null)
+    proc.bind(None, _mssql.SQLINT4, "@was_null", output=True)
+    proc.execute()
+
+    assert proc.parameters["@out"] == Decimal("1.25")
+    assert proc.parameters["@was_null"] == 1
+
+
+def test_other_results_are_stored_if_one_is_not_a_number(connection):
+    connection.execute_non_query(
+        "CREATE PROCEDURE #p @bad varchar(9) OUTPUT, @good decimal(9,2) OUTPUT AS "
+        "SELECT @bad = 'abc', @good = 1.25")
+
+    proc = connection.init_procedure("#p")
+    proc.bind(None, _mssql.SQLDECIMAL, "@bad", output=True)
+    proc.bind(None, _mssql.SQLDECIMAL, "@good", output=True)
+    with pytest.raises(_mssql.MSSQLDriverException, match="@bad is not a number"):
+        proc.execute()
+
+    assert proc.parameters["@bad"] is None
+    assert proc.parameters["@good"] == Decimal("1.25")
+    assert connection.execute_scalar("SELECT 1") == 1

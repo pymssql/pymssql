@@ -2407,6 +2407,7 @@ cdef class MSSQLStoredProcedure:
         self.params = dict()
         self.output_indexes = list()
         self.decimal_outputs = set()
+        self._return_status = None
         self.param_count = 0
         self.had_positional = False
 
@@ -2468,7 +2469,7 @@ cdef class MSSQLStoredProcedure:
                 The number of decimals of a ``SQLDECIMAL`` or ``SQLNUMERIC`` value
                 is that of the result. The result of a NULL one is received as
                 text, which is exact for ``decimal`` parameters of the procedure.
-            null (bool): Send NULL as the value of this input parameter.
+            null (bool): Send NULL as the value of this parameter.
             max_length (int): The maximum length of the data returned in this
                 parameter by the stored procedure.
 
@@ -2658,11 +2659,12 @@ cdef class MSSQLStoredProcedure:
 
         Raises:
             MSSQLDriverException: The connection is closed, or the value of a decimal
-                output parameter is not a number.
+                output parameter is not a finite number. In the latter case the
+                value is ``None`` and the other values are stored.
 
         .. versionadded:: 2.4.9
         """
-        cdef int output_count, i, type, length
+        cdef int output_count, i, type, length, index
         cdef char *param_name_bytes
         cdef BYTE *data
         log("_mssql.MSSQLStoredProcedure.read_outputs()")
@@ -2678,36 +2680,58 @@ cdef class MSSQLStoredProcedure:
         # Need to call this regardless of whether or not there are output
         # parameters in order for the return status to be correct.
         output_count = dbnumrets(self.dbproc)
+        error = None
 
         # If there are any output parameters then we are going to want to
         # set the values in the parameters dictionary.
         if output_count:
             for i in xrange(1, output_count + 1):
                 value = None
+                index = self.output_indexes[i-1]
                 with nogil:
                     type = dbrettype(self.dbproc, i)
                     param_name_bytes = dbretname(self.dbproc, i)
                     length = dbretlen(self.dbproc, i)
-                    if length:
-                        data = dbretdata(self.dbproc, i)
+                    data = dbretdata(self.dbproc, i)
 
-                if length and self.output_indexes[i-1] in self.decimal_outputs:
-                    text = (<char *>data)[:length].decode('ascii', 'replace')
-                    try:
-                        value = decimal.Decimal(text)
-                    except decimal.InvalidOperation:
-                        raise MSSQLDriverException(
-                            f'Output parameter {i} is not a number: {text!r}')
+                param_name = param_name_bytes.decode('utf-8') if strlen(param_name_bytes) else None
+
+                if index in self.decimal_outputs:
+                    # The length of an empty string is 0 too, but its data isn't NULL.
+                    if data != NULL:
+                        text = (<char *>data)[:length].decode('ascii', 'replace')
+                        value = _text_to_decimal(text)
+                        if value is None and error is None:
+                            # Raise it later, to store the other values first.
+                            error = MSSQLDriverException(
+                                f'Output parameter {param_name or index + 1} '
+                                f'is not a number: {text!r}')
                 elif length:
                     value = self.conn.convert_db_value(data, type, length)
 
-                if strlen(param_name_bytes):
-                    param_name = param_name_bytes.decode('utf-8')
+                if param_name:
                     self.params[param_name] = value
-                self.params[self.output_indexes[i-1]] = value
+                self.params[index] = value
 
-        # Get the return value from the procedure ready for return.
-        return dbretstatus(self.dbproc) if dbhasretstat(self.dbproc) else None
+        # Get the return value from the procedure ready for return. Cursor reads it
+        # from the attribute if an exception is raised.
+        self._return_status = dbretstatus(self.dbproc) if dbhasretstat(self.dbproc) else None
+
+        if error is not None:
+            raise error
+
+        return self._return_status
+
+
+cdef _text_to_decimal(str text):
+    """Return text from the server as a finite Decimal, or None if it is not one."""
+    if '_' in text:  # Decimal() allows it between digits
+        return None
+    try:
+        value = decimal.Decimal(text)
+    except decimal.InvalidOperation:
+        return None
+    return value if value.is_finite() else None
 
 
 cdef int assert_prepared(MSSQLStoredProcedure proc) except -1:
