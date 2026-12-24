@@ -45,6 +45,11 @@ General
   worked. Convert the value to the time zone of the column and remove its
   ``tzinfo``.
 
+- ``Connection.commit()`` starts a new transaction when it fails because the
+  server has already rolled the transaction back. The call still raises
+  ``OperationalError``, but later commits work. They used to fail until
+  ``rollback()`` was called (#747).
+
 - Add ``_mssql.MSSQLConnection.execute_many()``, an alias of ``executemany()``
   named like the other ``execute_*`` methods (#904).
 

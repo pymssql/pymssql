@@ -318,7 +318,11 @@ cdef class Connection:
 
         Raises:
             InterfaceError: The connection is closed.
-            OperationalError: The transaction could not be committed.
+            OperationalError: The transaction could not be committed, or a new one
+                could not be started. The transaction may still be open, e.g. if the
+                error came from an earlier query. If the server had already rolled it
+                back, the changes made before that are lost, changes made after it are
+                already saved, and a new transaction is started.
         """
 
         if self._autocommit == True:
@@ -326,9 +330,21 @@ cdef class Connection:
 
         try:
             self._conn.execute_non_query('COMMIT TRAN')
+        except Exception, e:
+            if isinstance(e, _mssql.MSSQLDatabaseException) and self._conn.connected:
+                # The server may have rolled the transaction back already. Start a new
+                # one, or later statements commit themselves and later commits fail.
+                try:
+                    self._conn.execute_non_query('IF @@TRANCOUNT = 0 BEGIN TRAN')
+                except _mssql.MSSQLException, begin_error:
+                    raise OperationalError(
+                        f'Cannot commit transaction: {e.args[0]}. '
+                        f'Cannot begin transaction: {begin_error.args[0]}') from e
+            raise OperationalError('Cannot commit transaction: ' + str(e.args[0]))
+        try:
             self._conn.execute_non_query('BEGIN TRAN')
         except Exception, e:
-            raise OperationalError('Cannot commit transaction: ' + str(e.args[0]))
+            raise OperationalError('Cannot begin transaction: ' + str(e.args[0]))
 
     def cursor(self, as_dict=None, arraysize=None):
         """Return a new cursor to make queries and fetch results with.

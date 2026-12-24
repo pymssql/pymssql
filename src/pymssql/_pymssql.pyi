@@ -188,7 +188,11 @@ class Connection(Generic[_Row]):
 
         Raises:
             InterfaceError: The connection is closed.
-            OperationalError: The transaction could not be committed.
+            OperationalError: The transaction could not be committed, or a new one
+                could not be started. The transaction may still be open, e.g. if the
+                error came from an earlier query. If the server had already rolled it
+                back, the changes made before that are lost, changes made after it are
+                already saved, and a new transaction is started.
         """
         ...
 
