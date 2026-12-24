@@ -646,29 +646,33 @@ cdef class Cursor:
             replaced by the values the procedure returned.
 
         Raises:
-            InterfaceError: The cursor or its connection is closed.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed, for example because of a parameter of an unsupported type.
             DatabaseError: The server reported an error.
         """
         self._returnvalue = None
-        proc = self._source._conn.init_procedure(procname)
-        for parameter in parameters:
-            if type(parameter) is output:
-                param_type = parameter.type
-                param_value = parameter.value
-                param_output = True
-            else:
-                param_type = type(parameter)
-                param_value = parameter
-                param_output = False
-
-            db_type = _mssql.py2db_type(param_type, param_value)
-
-            proc.bind(param_value, db_type, output=param_output)
         try:
+            proc = self._source._conn.init_procedure(procname)
+            for parameter in parameters:
+                if type(parameter) is output:
+                    param_type = parameter.type
+                    param_value = parameter.value
+                    param_output = True
+                else:
+                    param_type = type(parameter)
+                    param_value = parameter
+                    param_output = False
+
+                db_type = _mssql.py2db_type(param_type, param_value)
+
+                proc.bind(param_value, db_type, output=param_output)
+
             self._returnvalue = proc.execute()
             self.description = self._source._conn.get_header()
         except _mssql.MSSQLDatabaseException, e:
             raise DatabaseError, e.args[0]
+        except _mssql.MSSQLDriverException, e:
+            raise InterfaceError, e.args[0]
         return tuple([proc.parameters[p] for p in proc.parameters])
 
     def close(self):

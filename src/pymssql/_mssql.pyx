@@ -2071,6 +2071,8 @@ cdef class MSSQLConnection:
     def init_procedure(self, procname):
         """Prepare a call of a stored procedure.
 
+        This discards a call that was prepared on the connection but not executed.
+
         Args:
             procname (str): The name of the stored procedure.
 
@@ -2335,9 +2337,13 @@ cdef class MSSQLStoredProcedure:
         self.had_positional = False
 
         with nogil:
+            # FreeTDS keeps a call that was prepared but not executed, for example
+            # because bind() failed, and would send it together with this one.
+            dbrpcinit(self.dbproc, "", DBRPCRESET)
             rtc = dbrpcinit(self.dbproc, self.procname, 0)
 
         check_cancel_and_raise(rtc, self.conn)
+        connection.prepared_call = <void *>self
 
     def __dealloc__(self):
         cdef _mssql_parameter_node *n
@@ -2403,6 +2409,8 @@ cdef class MSSQLStoredProcedure:
         cdef char *param_name_cstr
         cdef _mssql_parameter_node *pn
         log("_mssql.MSSQLStoredProcedure.bind()")
+
+        assert_prepared(self)
 
         # Set status according to output being True or False
         status = DBRPCRETURN if output else <BYTE>0
@@ -2530,6 +2538,8 @@ cdef class MSSQLStoredProcedure:
         cdef BYTE *data
         log("_mssql.MSSQLStoredProcedure.execute()")
 
+        assert_prepared(self)
+
         # Cancel any pending results as this throws a server error
         # otherwise.
         db_cancel(self.conn)
@@ -2571,6 +2581,13 @@ cdef class MSSQLStoredProcedure:
 
         # Get the return value from the procedure ready for return.
         return dbretstatus(self.dbproc)
+
+
+cdef int assert_prepared(MSSQLStoredProcedure proc) except -1:
+    # DB-Library adds parameters to the call prepared last, and sends that one.
+    if proc.conn.prepared_call != <void *>proc:
+        raise MSSQLDriverException("Another stored procedure call has been prepared")
+    return 0
 
 
 cdef int check_and_raise(RETCODE rtc, MSSQLConnection conn) except 1:

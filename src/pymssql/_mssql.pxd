@@ -22,6 +22,8 @@ cdef class MSSQLConnection:
 
     # class internal variables
     cdef DBPROCESS *dbproc
+    # The MSSQLStoredProcedure prepared last; only compared, never dereferenced.
+    cdef void *prepared_call
     cdef int last_msg_no
     cdef int last_msg_severity
     cdef int last_msg_state

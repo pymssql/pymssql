@@ -396,7 +396,8 @@ class Cursor(Generic[_Row]):
             replaced by the values the procedure returned.
 
         Raises:
-            InterfaceError: The cursor or its connection is closed.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed, for example because of a parameter of an unsupported type.
             DatabaseError: The server reported an error.
         """
         ...

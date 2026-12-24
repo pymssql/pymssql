@@ -109,6 +109,7 @@ cdef extern from "sqlfront.h":
     int REG_ROW
     int DBNOERR
     int DBRPCRETURN
+    int DBRPCRESET
 
     ## Option Constants (dbsetopt/dbclropt) ##
     int DBSETTIME
@@ -692,8 +693,9 @@ cdef extern from "sqlfront.h":
     #     dbproc    contains all information needed by db-lib to manage
     #               communications with the server.
     #     rpcname   name of the stored procedure to be run.
-    #     options   Only supported option would be DBRPCRECOMPILE, which causes
-    #               the stored procedure to be recompiled before executing.
+    #     options   DBRPCRECOMPILE causes the stored procedure to be recompiled
+    #               before executing. DBRPCRESET discards the calls that were
+    #               prepared but not sent, and ignores rpcname.
     #   Return values:
     #     SUCCEED   normal
     #     FAIL      on error

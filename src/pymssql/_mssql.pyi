@@ -666,6 +666,8 @@ class MSSQLConnection:
     def init_procedure(self, procname: str) -> MSSQLStoredProcedure:
         """Prepare a call of a stored procedure.
 
+        This discards a call that was prepared on the connection but not executed.
+
         Args:
             procname (str): The name of the stored procedure.
 
