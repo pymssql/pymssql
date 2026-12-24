@@ -253,10 +253,17 @@ class MSSQLConnection:
                 SET CURSOR_CLOSE_ON_COMMIT ON;
                 SET QUOTED_IDENTIFIER ON;
                 SET TEXTSIZE 2147483647;
+        packet_size (int): The network packet size to ask the server for, from
+            4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
+            on an encrypted connection. SQL Server limits a query to 65,535 packets,
+            so a larger packet size allows larger queries; see
+            :attr:`max_query_size`. When ``None`` (the default), the
+            size configured in FreeTDS is used, or 4096.
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
         ValueError: *charset* is 100 bytes or longer in UTF-8.
+        ValueError: *packet_size* is out of range.
         MSSQLException: *tds_version* is not recognized.
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
@@ -283,6 +290,9 @@ class MSSQLConnection:
 
     .. versionadded:: 2.3.0
         The *read_only* parameter.
+
+    .. versionadded:: 2.4.9
+        The *packet_size* parameter.
     """
 
     debug_queries: bool
@@ -402,6 +412,7 @@ class MSSQLConnection:
         read_only: bool = False,
         use_datetime2: bool = False,
         conn_properties: str | list[str] | None = None,
+        packet_size: int | None = None,
     ) -> None: ...
     def __dealloc__(self) -> None: ...
     def __enter__(self) -> MSSQLConnection:
@@ -858,6 +869,7 @@ def connect(
     read_only: bool = False,
     use_datetime2: bool = False,
     conn_properties: str | list[str] | None = None,
+    packet_size: int | None = None,
 ) -> MSSQLConnection:
     """Create a :class:`MSSQLConnection`; accepts its arguments.
 

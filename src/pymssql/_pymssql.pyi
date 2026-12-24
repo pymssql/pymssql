@@ -597,6 +597,7 @@ def connect(
     tds_version: str | None = ...,
     use_datetime2: bool = ...,
     arraysize: int = ...,
+    packet_size: int | None = ...,
 ) -> Connection[TupleRow]:
     r"""Open a connection to the database.
 
@@ -661,6 +662,12 @@ def connect(
             parameters are sent with microseconds, as ``DATETIME2`` accepts,
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`_mssql.datetime2`.
+        packet_size (int): The network packet size to ask the server for, from
+            4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
+            on an encrypted connection. SQL Server limits a query to 65,535 packets,
+            so a larger packet size allows larger queries; see
+            :attr:`_mssql.MSSQLConnection.max_query_size`. When ``None`` (the default),
+            the size configured in FreeTDS is used, or 4096.
         arraysize (int): The number of rows that
             :meth:`Cursor.fetchmany` fetches at a time by default. See
             :attr:`Connection.arraysize`.
@@ -673,7 +680,8 @@ def connect(
             first transaction could not be started.
         InterfaceError: The driver failed, e.g. DB-Library could not set up the
             login, or the connection failed and the server gave no error message.
-        ValueError: *encryption* is not one of the supported values.
+        ValueError: *encryption* is not one of the supported values, or
+            *packet_size* is out of range.
 
     Warning:
         Setting *login_timeout* has a process-wide effect: FreeTDS DB-Library has
@@ -702,6 +710,9 @@ def connect(
 
     .. versionadded:: 2.3.0
         The *read_only* parameter.
+
+    .. versionadded:: 2.4.9
+        The *packet_size* parameter.
     """
     ...
 
@@ -725,6 +736,7 @@ def connect(
     tds_version: str | None = ...,
     use_datetime2: bool = ...,
     arraysize: int = ...,
+    packet_size: int | None = ...,
 ) -> Connection[DictRow]: ...
 @overload
 def connect(
@@ -747,6 +759,7 @@ def connect(
     tds_version: str | None = ...,
     use_datetime2: bool = ...,
     arraysize: int = ...,
+    packet_size: int | None = ...,
 ) -> Connection[DictRow]: ...
 
 def get_max_connections() -> int:

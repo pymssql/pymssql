@@ -833,6 +833,7 @@ cdef extern from "sqlfront.h":
     RETCODE DBSETLDBNAME(LOGINREC *x, char *y)
     RETCODE DBSETLENCRYPT(LOGINREC *login, int x)
     RETCODE DBSETLREADONLY(LOGINREC *login, int x)
+    RETCODE DBSETLPACKET(LOGINREC *login, long x)
 
 
 cdef extern from *:

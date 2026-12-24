@@ -65,6 +65,7 @@ import decimal
 import binascii
 import datetime
 import ipaddress
+import operator
 import re
 import uuid
 
@@ -727,10 +728,17 @@ cdef class MSSQLConnection:
                 SET CURSOR_CLOSE_ON_COMMIT ON;
                 SET QUOTED_IDENTIFIER ON;
                 SET TEXTSIZE 2147483647;
+        packet_size (int): The network packet size to ask the server for, from
+            4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
+            on an encrypted connection. SQL Server limits a query to 65,535 packets,
+            so a larger packet size allows larger queries; see
+            :attr:`max_query_size`. When ``None`` (the default), the
+            size configured in FreeTDS is used, or 4096.
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
         ValueError: *charset* is 100 bytes or longer in UTF-8.
+        ValueError: *packet_size* is out of range.
         MSSQLException: *tds_version* is not recognized.
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
@@ -757,6 +765,9 @@ cdef class MSSQLConnection:
 
     .. versionadded:: 2.3.0
         The *read_only* parameter.
+
+    .. versionadded:: 2.4.9
+        The *packet_size* parameter.
     """
 
     property charset:
@@ -958,7 +969,7 @@ cdef class MSSQLConnection:
                         charset='UTF-8', database='', appname=None, port='1433',
                         tds_version=None, encryption=None, read_only=False,
                         use_datetime2=False,
-                        conn_properties=None):
+                        conn_properties=None, packet_size=None):
         log("_mssql.MSSQLConnection.__init__()")
 
         cdef LOGINREC *login
@@ -971,7 +982,7 @@ cdef class MSSQLConnection:
         cdef char *user_cstr
         cdef char *password_cstr
         cdef char *dbname_cstr
-        cdef int packet_size
+        cdef int negotiated_size
 
         self.use_datetime2 = use_datetime2
         self.encode_utf16 = True
@@ -989,6 +1000,13 @@ cdef class MSSQLConnection:
         if len(charset.encode('utf-8')) >= PYMSSQL_CHARSETBUFSIZE:
             raise ValueError(
                 f"'charset' must be shorter than {PYMSSQL_CHARSETBUFSIZE} bytes.")
+
+        if packet_size is not None:
+            packet_size = operator.index(packet_size)
+            if not 4096 <= packet_size <= 32767:
+                raise ValueError(
+                    "'packet_size' should be from 4096 to 32767 or None, "
+                    f"got {packet_size}.")
 
         # support MS methods of connecting locally
         instance = ""
@@ -1070,6 +1088,10 @@ cdef class MSSQLConnection:
                 dbname_cstr = dbname_bytes
                 DBSETLDBNAME(login, dbname_cstr)
 
+            if packet_size is not None:
+                log("_mssql.MSSQLConnection.__init__() -> dbsetlpacket()")
+                DBSETLPACKET(login, packet_size)
+
             if read_only:
                 DBSETLREADONLY(login, 1)
 
@@ -1104,14 +1126,14 @@ cdef class MSSQLConnection:
 
         # Size executemany() batches to the server's limit for the packet size
         # negotiated at login; keep the default if the size is unknown.
-        packet_size = dbgetpacket(self.dbproc)
-        if packet_size > TDS_PACKET_HEADER_SIZE:
+        negotiated_size = dbgetpacket(self.dbproc)
+        if negotiated_size > TDS_PACKET_HEADER_SIZE:
             self._max_query_size = <int>((
                 <long long>TDS_MAX_PACKETS_PER_BATCH
-                * (packet_size - TDS_PACKET_HEADER_SIZE)
+                * (negotiated_size - TDS_PACKET_HEADER_SIZE)
                 - TDS_ALL_HEADERS_SIZE) // 2)
         log("_mssql.MSSQLConnection.__init__() -> packet size %d, max_query_size %d",
-            packet_size, self._max_query_size)
+            negotiated_size, self._max_query_size)
 
         if conn_properties is None:
             conn_properties = \

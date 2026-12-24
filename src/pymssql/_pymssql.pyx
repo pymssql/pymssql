@@ -959,7 +959,7 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         host='', appname=None, port='1433', encryption=None, read_only=False,
         conn_properties=None, autocommit=False, tds_version=None,
         use_datetime2=False,
-        arraysize=1):
+        arraysize=1, packet_size=None):
     r"""Open a connection to the database.
 
     In most cases you will want to pass keyword arguments rather than positional
@@ -1023,6 +1023,12 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             parameters are sent with microseconds, as ``DATETIME2`` accepts,
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`_mssql.datetime2`.
+        packet_size (int): The network packet size to ask the server for, from
+            4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
+            on an encrypted connection. SQL Server limits a query to 65,535 packets,
+            so a larger packet size allows larger queries; see
+            :attr:`_mssql.MSSQLConnection.max_query_size`. When ``None`` (the default),
+            the size configured in FreeTDS is used, or 4096.
         arraysize (int): The number of rows that
             :meth:`Cursor.fetchmany` fetches at a time by default. See
             :attr:`Connection.arraysize`.
@@ -1035,7 +1041,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             first transaction could not be started.
         InterfaceError: The driver failed, e.g. DB-Library could not set up the
             login, or the connection failed and the server gave no error message.
-        ValueError: *encryption* is not one of the supported values.
+        ValueError: *encryption* is not one of the supported values, or
+            *packet_size* is out of range.
 
     Warning:
         Setting *login_timeout* has a process-wide effect: FreeTDS DB-Library has
@@ -1064,6 +1071,9 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
 
     .. versionadded:: 2.3.0
         The *read_only* parameter.
+
+    .. versionadded:: 2.4.9
+        The *packet_size* parameter.
     """
 
     # set the login timeout
@@ -1090,7 +1100,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
                               appname=appname, port=port, tds_version=tds_version,
                               read_only=read_only,
                               use_datetime2=use_datetime2,
-                              conn_properties=conn_properties)
+                              conn_properties=conn_properties,
+                              packet_size=packet_size)
 
     except _mssql.MSSQLDatabaseException, e:
         raise OperationalError(e.args[0])

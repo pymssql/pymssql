@@ -67,6 +67,10 @@ General
 - A port after a comma in the server name, ``'SQLHOST,5000'``, works as
   documented. Such a name used to fail to connect.
 
+- Add the ``packet_size`` parameter to ``pymssql.connect()`` and
+  ``_mssql.connect()``. SQL Server limits a query to 65,535 packets, so larger
+  packets allow larger queries (#627, #805).
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
