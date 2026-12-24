@@ -710,6 +710,7 @@ cdef class Cursor:
                 and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
         """
+        self.description = None
         self._returnvalue = None
         self._proc = None
         try:
@@ -731,9 +732,11 @@ cdef class Cursor:
             try:
                 self._returnvalue = proc.execute()
             except _mssql.MSSQLDriverException:
-                # An output value is bad. Keep the others and the return status.
-                self._proc = proc
-                self._returnvalue = proc._return_status
+                # The status is set only if the output values were read, so one of
+                # them is bad. Keep the others and the status.
+                if proc._return_status is not None:
+                    self._proc = proc
+                    self._returnvalue = proc._return_status
                 raise
             self.description = self._source._conn.get_header()
         except _mssql.MSSQLDatabaseException, e:

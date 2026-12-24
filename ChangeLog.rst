@@ -136,6 +136,13 @@ General
   longer rounds the result of a ``SQLDECIMAL`` or ``SQLNUMERIC`` parameter to an
   integer.
 
+  Compatibility note: if the procedure declares the parameter as ``float``, the
+  result now has 6 digits, so 1234567.891 is returned as 1234570 instead of 1234568.
+  Use ``SQLFLT8`` for such parameters.
+
+- ``Cursor.callproc()`` resets ``Cursor.description``. If the call failed, it used to
+  describe the result of the previous query.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

@@ -839,6 +839,9 @@ class MSSQLStoredProcedure:
 
         Raises:
             MSSQLDatabaseException: The server reported an error.
+            MSSQLDriverException: Another procedure call has been prepared on the
+                connection, or the value of a decimal output parameter is not a
+                finite number; see :meth:`read_outputs`.
         """
         ...
 

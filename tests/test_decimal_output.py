@@ -80,6 +80,8 @@ def test_cursor_keeps_other_results_if_one_is_not_a_number(cursor, returns_rows)
                    + ("SELECT 1; " if returns_rows else "")
                    + "SELECT @bad = 'abc', @good = 1.25; RETURN 7")
     parameters = (pymssql.output(Decimal), pymssql.output(Decimal))
+    cursor.execute("SELECT 1 AS previous")
+    cursor.fetchall()
 
     if returns_rows:
         cursor.callproc("#p", parameters)
@@ -92,6 +94,22 @@ def test_cursor_keeps_other_results_if_one_is_not_a_number(cursor, returns_rows)
 
     assert cursor.proc_params == (None, Decimal("1.25"))
     assert cursor.returnvalue == 7
+    if not returns_rows:
+        assert cursor.description is None
+
+
+def test_call_that_was_not_sent_has_no_results(cursor):
+    cursor.execute("CREATE PROCEDURE #p @out decimal(9,2) OUTPUT AS SET @out = 1.25")
+
+    def parameters():
+        yield pymssql.output(Decimal)
+        cursor.connection.cursor().callproc("#p", (pymssql.output(Decimal),))
+
+    with pytest.raises(pymssql.InterfaceError, match="Another stored procedure call"):
+        cursor.callproc("#p", parameters())
+
+    assert cursor.proc_params is None
+    assert cursor.returnvalue is None
 
 
 @pytest.fixture
@@ -115,6 +133,21 @@ def test_named_parameter(connection, dbtype, value, null):
 
     assert proc.parameters["@out"] == Decimal("1.25")
     assert proc.parameters["@was_null"] == 1
+
+
+def test_null_parameter_of_a_float_procedure_has_6_digits(connection):
+    connection.execute_non_query(
+        "CREATE PROCEDURE #p @out float OUTPUT AS SET @out = 1234567.891")
+
+    proc = connection.init_procedure("#p")
+    proc.bind(Decimal("5"), _mssql.SQLDECIMAL, "@out", output=True, null=True)
+    proc.execute()
+    assert proc.parameters["@out"] == Decimal("1234570")
+
+    proc = connection.init_procedure("#p")
+    proc.bind(None, _mssql.SQLFLT8, "@out", output=True)
+    proc.execute()
+    assert proc.parameters["@out"] == 1234567.891
 
 
 def test_other_results_are_stored_if_one_is_not_a_number(connection):
