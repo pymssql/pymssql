@@ -58,6 +58,15 @@ General
   ``rollback()`` no longer fails in this case if the server language is not
   English. Both also work after an uncommittable transaction (error 3998).
 
+- Accept IPv6 addresses without a port as the server name: ``'::1'`` and
+  ``'[::1]'``. The *port* argument is added to them, as to other names (#642).
+
+  Compatibility note: ``'::1:1433'`` used to mean port 1433 of ``::1``. It is now
+  read as an address; write ``'[::1]:1433'``.
+
+- A port after a comma in the server name, ``'SQLHOST,5000'``, works as
+  documented. Such a name used to fail to connect.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

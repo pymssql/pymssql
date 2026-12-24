@@ -633,6 +633,8 @@ def connect(
             * ``'SQLHOST,5000'`` -- if you have set up an instance to listen on
               port 5000
             * ``'SQLHOST:5000'`` -- the same as above
+            * ``'::1'`` or ``'[::1]:1433'`` -- an IPv6 address; with a port or an
+              instance it needs the brackets
 
             ``'.'`` (the local host) is assumed if neither *host* nor *server* is
             given.

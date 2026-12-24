@@ -207,6 +207,8 @@ class MSSQLConnection:
             * ``'SQLHOST,5000'`` -- if you have set up an instance to listen on
               port 5000
             * ``'SQLHOST:5000'`` -- the same as above
+            * ``'::1'`` or ``'[::1]:1433'`` -- an IPv6 address; with a port or an
+              instance it needs the brackets
         user (str): Database user to connect as.
         password (str): The user's password.
         charset (str): Character set name to set for the connection. An empty

@@ -64,6 +64,7 @@ import socket
 import decimal
 import binascii
 import datetime
+import ipaddress
 import re
 import uuid
 
@@ -680,6 +681,8 @@ cdef class MSSQLConnection:
             * ``'SQLHOST,5000'`` -- if you have set up an instance to listen on
               port 5000
             * ``'SQLHOST:5000'`` -- the same as above
+            * ``'::1'`` or ``'[::1]:1433'`` -- an IPv6 address; with a port or an
+              instance it needs the brackets
         user (str): Database user to connect as.
         password (str): The user's password.
         charset (str): Character set name to set for the connection. An empty
@@ -999,8 +1002,8 @@ cdef class MSSQLConnection:
 
         # add the port to the server string if it doesn't have one already and
         # if we are not using an instance
-        if ':' not in server and not instance:
-            server = '%s:%s' % (server, port)
+        if not instance:
+            server = _add_port(server, port)
 
         cdef bytes server_bytes = server.encode('utf-8')
         cdef char *server_cstr = server_bytes
@@ -2661,6 +2664,22 @@ def remove_locale(bytes value):
     cdef char *s = <char*>value
     cdef size_t l = strlen(s)
     return _remove_locale(s, l)
+
+def _add_port(server, port):
+    """Return *server* as ``host:port``, the form FreeTDS expects.
+
+    A port in *server* itself, after a colon or a comma, wins.
+    """
+    if ',' in server:
+        server, port = server.rsplit(',', 1)
+    try:
+        ipaddress.IPv6Address(server)
+        server = f'[{server}]'
+    except ValueError:
+        pass
+    if ':' not in server or server.endswith(']'):
+        server = f'{server}:{port}'
+    return server
 
 cdef int _tds_ver_str_to_constant(verstr) except -1:
     """
