@@ -117,14 +117,15 @@ by the stack with informative messages sent by the server. Set it on a per
 
     from pymssql import _mssql
 
-    def my_msg_handler(msgstate, severity, srvname, procname, line, msgtext):
+    def my_msg_handler(msgstate, severity, srvname, procname, line, msgtext, msgno):
         """
         Our custom handler -- It simply prints a string to stdout assembled from
         the pieces of information sent by the server.
         """
-        print("my_msg_handler: msgstate = %d, severity = %d, procname = '%s', "
-              "line = %d, msgtext = '%s'" % (msgstate, severity, procname,
-                                             line, msgtext))
+        print("my_msg_handler: msgno = %d, msgstate = %d, severity = %d, "
+              "procname = '%s', line = %d, msgtext = '%s'" % (
+                  msgno, msgstate, severity, procname.decode(), line,
+                  msgtext.decode()))
 
     cnx = _mssql.connect(server='SQL01', user='user', password='password')
     try:
@@ -135,7 +136,12 @@ by the stack with informative messages sent by the server. Set it on a per
 
 Something similar to this would be printed to the standard output::
 
-    my_msg_handler: msgstate = x, severity = y, procname = '', line = 1, msgtext = 'Changed database context to 'mydatabase'.'
+    my_msg_handler: msgno = 5701, msgstate = x, severity = y, procname = '', line = 1, msgtext = 'Changed database context to 'mydatabase'.'
+
+The ``msgno`` parameter is optional. Handlers without it do not get the message number.
+
+.. versionchanged:: 2.4.9
+    Added ``msgno``.
 
 
 .. todo:: Add an example of invoking a Stored Procedure using ``_mssql``.

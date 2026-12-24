@@ -244,6 +244,22 @@ column that holds UTC times::
     ``DATETIMEOFFSET``. If the column holds local times, the query finds the wrong rows
     without any error.
 
+Error details
+=============
+
+.. versionadded:: 2.4.9
+
+:exc:`pymssql.DatabaseError` and its subclasses have the details of the error as
+attributes. ``messages`` has the errors the server reported before the rest of the
+operation was cancelled, not only the one that was raised::
+
+    try:
+        cursor.execute("RAISERROR('one', 16, 1); RAISERROR('two', 16, 1)")
+    except pymssql.DatabaseError as error:
+        print(error.number, error.severity, error.procedure, error.line)
+        for message in error.messages:
+            print(message.number, message.text)
+
 Calling stored procedures
 =========================
 

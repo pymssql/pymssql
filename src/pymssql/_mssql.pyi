@@ -12,6 +12,8 @@ from uuid import UUID
 
 from typing_extensions import TypeVar
 
+from .exceptions import ServerMessage
+
 SqlValue = str | int | float | Decimal | bool | bytes | datetime.datetime | datetime.date | datetime.time | UUID | None
 
 TupleRow = tuple[SqlValue, ...]
@@ -136,6 +138,8 @@ class MSSQLDatabaseException(MSSQLException):
     def srvname(self) -> str: ...
     @property
     def procname(self) -> str: ...
+    @property
+    def messages(self) -> tuple[ServerMessage, ...]: ...
 
 login_timeout: int
 min_error_severity: int
@@ -436,12 +440,15 @@ class MSSQLConnection:
         """
         ...
 
-    def set_msghandler(self, handler: Callable[[int, int, bytes, bytes, int, bytes], object] | None) -> None:
+    def set_msghandler(self, handler: Callable[..., object] | None) -> None:
         """Set a handler for the messages the server returns on this connection.
 
         The handler is called for every message, including informational ones
         such as ``PRINT`` output. *msgstate*, *severity* and *line* are integers;
         *srvname*, *procname* and *msgtext* are bytes.
+
+        A handler with one more parameter, named ``msgno``, also gets the message
+        number, an integer, as that keyword argument.
 
         Args:
             handler: A callable with the signature shown below, or ``None`` to
@@ -454,6 +461,9 @@ class MSSQLConnection:
                 ...
 
         .. versionadded:: 2.1.1
+
+        .. versionchanged:: 2.4.9
+            The message number is passed to handlers with a *msgno* parameter.
         """
         ...
 

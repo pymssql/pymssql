@@ -255,7 +255,7 @@ cdef class Connection:
             try:
                 self._conn.execute_non_query('BEGIN TRAN')
             except Exception, e:
-                raise OperationalError('Cannot start transaction: ' + str(e.args[0]))
+                raise _transaction_error('Cannot start transaction', e)
 
     def __dealloc__(self):
         if self.conn:
@@ -337,14 +337,14 @@ cdef class Connection:
                 try:
                     self._conn.execute_non_query('IF @@TRANCOUNT = 0 BEGIN TRAN')
                 except _mssql.MSSQLException, begin_error:
-                    raise OperationalError(
+                    raise _database_error(OperationalError, e, (
                         f'Cannot commit transaction: {e.args[0]}. '
-                        f'Cannot begin transaction: {begin_error.args[0]}') from e
-            raise OperationalError('Cannot commit transaction: ' + str(e.args[0]))
+                        f'Cannot begin transaction: {begin_error.args[0]}',))
+            raise _transaction_error('Cannot commit transaction', e)
         try:
             self._conn.execute_non_query('BEGIN TRAN')
         except Exception, e:
-            raise OperationalError('Cannot begin transaction: ' + str(e.args[0]))
+            raise _transaction_error('Cannot begin transaction', e)
 
     def cursor(self, as_dict=None, arraysize=None):
         """Return a new cursor to make queries and fetch results with.
@@ -381,7 +381,7 @@ cdef class Connection:
         try:
             self._conn.execute_non_query('BEGIN TRAN')
         except Exception, e:
-            raise OperationalError('Cannot begin transaction: ' + str(e.args[0]))
+            raise _transaction_error('Cannot begin transaction', e)
 
     cdef _rollback_tran(self):
         try:
@@ -491,6 +491,28 @@ cdef class Connection:
             conn.bcp_sendrow(element, column_ids, unicode_column_ids)
             batch_counter += 1
         conn.bcp_done()
+
+
+cdef object _database_error(cls, e, args=None):
+    """Return a cls exception with the details and arguments of e."""
+    error = cls(*(e.args[0] if args is None else args))
+    error.number = e.number
+    error.severity = e.severity
+    error.state = e.state
+    error.server = e.srvname
+    error.procedure = e.procname
+    error.line = e.line
+    error.messages = e.messages
+    error.__cause__ = e
+    return error
+
+
+cdef object _transaction_error(what, e):
+    """Return an OperationalError with the details of e, if it has them."""
+    message = f'{what}: {e.args[0]}'
+    if isinstance(e, _mssql.MSSQLDatabaseException):
+        return _database_error(OperationalError, e, (message,))
+    return OperationalError(message)
 
 
 ##################
@@ -698,7 +720,7 @@ cdef class Cursor:
             self._returnvalue = proc.execute()
             self.description = self._source._conn.get_header()
         except _mssql.MSSQLDatabaseException, e:
-            raise DatabaseError, e.args[0]
+            raise _database_error(DatabaseError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
         self._proc = proc
@@ -771,10 +793,10 @@ cdef class Cursor:
 
         except _mssql.MSSQLDatabaseException, e:
             if e.number in prog_errors:
-                raise ProgrammingError, e.args[0]
+                raise _database_error(ProgrammingError, e)
             if e.number in integrity_errors:
-                raise IntegrityError, e.args[0]
-            raise OperationalError, e.args[0]
+                raise _database_error(IntegrityError, e)
+            raise _database_error(OperationalError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
 
@@ -848,7 +870,7 @@ cdef class Cursor:
             return 1
 
         except _mssql.MSSQLDatabaseException, e:
-            raise OperationalError, e.args[0]
+            raise _database_error(OperationalError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
 
@@ -887,7 +909,7 @@ cdef class Cursor:
             self._rownumber = self._source._conn.rows_affected
             return None
         except _mssql.MSSQLDatabaseException, e:
-            raise OperationalError, e.args[0]
+            raise _database_error(OperationalError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
 
@@ -928,7 +950,7 @@ cdef class Cursor:
                     break
             return rows
         except _mssql.MSSQLDatabaseException, e:
-            raise OperationalError, e.args[0]
+            raise _database_error(OperationalError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
 
@@ -959,7 +981,7 @@ cdef class Cursor:
             self._rownumber = self._source._conn.rows_affected
             return rows
         except _mssql.MSSQLDatabaseException, e:
-            raise OperationalError, e.args[0]
+            raise _database_error(OperationalError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
 
@@ -980,7 +1002,7 @@ cdef class Cursor:
             return row
 
         except _mssql.MSSQLDatabaseException, e:
-            raise OperationalError, e.args[0]
+            raise _database_error(OperationalError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
 
@@ -1146,7 +1168,7 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
                               packet_size=packet_size)
 
     except _mssql.MSSQLDatabaseException, e:
-        raise OperationalError(e.args[0])
+        raise _database_error(OperationalError, e, e.args)
 
     except _mssql.MSSQLDriverException, e:
         raise InterfaceError(e.args[0])

@@ -114,6 +114,8 @@ Exceptions
 .. autoexception:: DatabaseError
    :show-inheritance:
 
+.. autoclass:: ServerMessage
+
 .. autoexception:: DataError
    :show-inheritance:
 

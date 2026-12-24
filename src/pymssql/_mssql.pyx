@@ -61,6 +61,7 @@ cdef int _ROW_FORMAT_DICT = ROW_FORMAT_DICT
 
 from collections.abc import Iterable
 
+import inspect
 import os
 import sys
 import socket
@@ -91,6 +92,7 @@ from .sqlfront cimport *
 from libc.stdio cimport fprintf, snprintf, stderr, FILE
 from libc.string cimport strlen, strncpy, memcpy, memset
 
+cimport cython
 from cpython cimport bool
 from cpython.mem cimport PyMem_Malloc, PyMem_Free
 from cpython.long cimport PY_LONG_LONG
@@ -120,8 +122,10 @@ cdef class _NoConnErrorState:
     cdef char *last_msg_str
     cdef char *last_msg_srv
     cdef char *last_msg_proc
+    cdef list messages
 
     def __cinit__(self):
+        self.messages = []
         self.last_msg_str = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
         self.last_msg_srv = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
         self.last_msg_proc = <char *>PyMem_Malloc(PYMSSQL_MSGSIZE)
@@ -142,7 +146,11 @@ cdef class _NoConnErrorState:
         self.last_msg_no = 0
         self.last_msg_severity = 0
         self.last_msg_state = 0
+        self.last_msg_line = 0
         self.last_msg_str[0] = 0
+        self.last_msg_srv[0] = 0
+        self.last_msg_proc[0] = 0
+        self.messages = []
 
 
 # Holds one _NoConnErrorState per thread, created on first use.
@@ -286,6 +294,8 @@ cdef class MSSQLDriverException(MSSQLException):
     call, or an operation on a closed connection.
     """
 
+# Cython's own pickling would drop the fields; __reduce__ keeps them.
+@cython.auto_pickle(False)
 cdef class MSSQLDatabaseException(MSSQLException):
     """Raised when there is a problem with the database.
 
@@ -311,6 +321,11 @@ cdef class MSSQLDatabaseException(MSSQLException):
     cdef readonly str srvname
     #: str: The name of the stored procedure that caused the error, or empty.
     cdef readonly str procname
+    #: tuple[ServerMessage]: The errors the server reported for the operation, as
+    #: far as they arrived before the rest of it was cancelled.
+    #:
+    #: .. versionadded:: 2.4.9
+    cdef readonly tuple messages
 
     property message:
         """str: The error message with its details, formatted for display.
@@ -331,6 +346,17 @@ cdef class MSSQLDatabaseException(MSSQLException):
                 return 'SQL Server message %d, severity %d, state %d, ' \
                     'line %d:\n%s' % (self.number, self.severity,
                     self.state, self.line, self.text)
+
+    def __reduce__(self):
+        state = (self.number, self.severity, self.state, self.line, self.text,
+                 self.srvname, self.procname, self.messages, self.__dict__ or None)
+        return (type(self), self.args, state)
+
+    def __setstate__(self, state):
+        (self.number, self.severity, self.state, self.line, self.text,
+         self.srvname, self.procname, self.messages, attributes) = state
+        if attributes:
+            self.__dict__.update(attributes)
 
 # Module attributes for configuring _mssql
 #: int: Timeout for connection and login in seconds, default 60.
@@ -496,6 +522,10 @@ cdef int err_handler(DBPROCESS *dbproc, int severity, int dberr, int oserr,
         target.severity[0] = severity
         target.no[0] = dberr
         target.state[0] = oserr
+        # These may be left from a less severe message of the server.
+        target.line[0] = 0
+        target.srv[0] = 0
+        target.proc[0] = 0
 
     if oserr != DBNOERR and oserr != 0:
         if severity == EXCOMM:
@@ -544,29 +574,41 @@ cdef int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
         fprintf(stderr, "+++ previous max severity = %d\n\n",
             target.severity[0])
 
+    if severity >= _min_error_severity:
+        # Calculate the maximum severity of all messages in a row
+        # Fill the remaining fields as this is going to raise the exception
+        if severity > target.severity[0]:
+            target.severity[0] = severity
+            target.no[0] = msgno
+            target.state[0] = msgstate
+            target.line[0] = line
+            # strncpy() does not terminate a string that fills the buffer.
+            strncpy(target.msgstr, msgtext, PYMSSQL_MSGSIZE)
+            target.msgstr[PYMSSQL_MSGSIZE - 1] = 0
+            strncpy(target.srv, srvname, PYMSSQL_MSGSIZE)
+            target.srv[PYMSSQL_MSGSIZE - 1] = 0
+            strncpy(target.proc, procname, PYMSSQL_MSGSIZE)
+            target.proc[PYMSSQL_MSGSIZE - 1] = 0
+
+        # Do not call Python code here: a pending KeyboardInterrupt would be raised
+        # in it and get lost. raise_MSSQLDatabaseException() makes ServerMessage
+        # objects.
+        messages = conn.messages if conn is not None else _no_conn_state().messages
+        messages.append((msgno, severity, msgstate,
+                         <bytes>srvname if srvname != NULL else b'',
+                         <bytes>procname if procname != NULL else b'',
+                         line,
+                         <bytes>msgtext if msgtext != NULL else b''))
+
+    # Call the user's handler last: if it raises, the error is recorded already.
     if conn is not None and conn.msghandler is not None:
-        conn.msghandler(msgstate, severity, srvname, procname, line, msgtext)
+        if conn.msghandler_takes_number:
+            conn.msghandler(msgstate, severity, srvname, procname, line, msgtext,
+                            msgno=msgno)
+        else:
+            conn.msghandler(msgstate, severity, srvname, procname, line, msgtext)
 
-    if severity < _min_error_severity:
-        return INT_CANCEL
-
-    # Calculate the maximum severity of all messages in a row
-    # Fill the remaining fields as this is going to raise the exception
-    if severity > target.severity[0]:
-        target.severity[0] = severity
-        target.no[0] = msgno
-        target.state[0] = msgstate
-        target.line[0] = line
-        # strncpy() does not terminate a string that fills the buffer.
-        strncpy(target.msgstr, msgtext, PYMSSQL_MSGSIZE)
-        target.msgstr[PYMSSQL_MSGSIZE - 1] = 0
-        strncpy(target.srv, srvname, PYMSSQL_MSGSIZE)
-        target.srv[PYMSSQL_MSGSIZE - 1] = 0
-        strncpy(target.proc, procname, PYMSSQL_MSGSIZE)
-        target.proc[PYMSSQL_MSGSIZE - 1] = 0
-
-
-    return 0
+    return INT_CANCEL if severity < _min_error_severity else 0
 
 cdef int db_sqlexec(DBPROCESS *dbproc) except? 0:
     cdef RETCODE rtc
@@ -615,7 +657,13 @@ cdef void clr_err(MSSQLConnection conn):
         conn.last_msg_no = 0
         conn.last_msg_severity = 0
         conn.last_msg_state = 0
+        conn.last_msg_line = 0
         conn.last_msg_str[0] = 0
+        conn.last_msg_srv[0] = 0
+        conn.last_msg_proc[0] = 0
+        # Called for every row, so do not make a new list without need.
+        if conn.messages:
+            conn.messages = []
     else:
         _no_conn_state().clear()
 
@@ -967,6 +1015,7 @@ cdef class MSSQLConnection:
         self.last_msg_proc[0] = <char>0
         self.column_names = None
         self.column_types = None
+        self.messages = []
 
     def __init__(self, server="localhost", user=None, password=None,
                         charset='UTF-8', database='', appname=None, port='1433',
@@ -1211,6 +1260,9 @@ cdef class MSSQLConnection:
         such as ``PRINT`` output. *msgstate*, *severity* and *line* are integers;
         *srvname*, *procname* and *msgtext* are bytes.
 
+        A handler with one more parameter, named ``msgno``, also gets the message
+        number, an integer, as that keyword argument.
+
         Args:
             handler: A callable with the signature shown below, or ``None`` to
                 remove the handler.
@@ -1222,8 +1274,26 @@ cdef class MSSQLConnection:
                 ...
 
         .. versionadded:: 2.1.1
+
+        .. versionchanged:: 2.4.9
+            The message number is passed to handlers with a *msgno* parameter.
         """
         self.msghandler = handler
+        self.msghandler_takes_number = False
+        if handler is not None:
+            # A failing call would lose the message, so check that the handler
+            # really takes the number.
+            try:
+                signature = inspect.signature(handler)
+                parameter = signature.parameters.get('msgno')
+                if parameter is not None and parameter.kind in (
+                        parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
+                    signature.bind(0, 0, b'', b'', 0, b'', msgno=0)
+                    self.msghandler_takes_number = True
+            except Exception as e:
+                # No usable signature, e.g. of some builtins, or no such call.
+                if PYMSSQL_DEBUG == 1:
+                    print(f"set_msghandler(): msgno is not passed: {e!r}", file=sys.stderr)
 
     cpdef cancel(self):
         """Cancel all pending results of the last SQL operation.
@@ -2701,8 +2771,20 @@ cdef int raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
     (<MSSQLDatabaseException>ex).severity = get_last_msg_severity(conn)
     (<MSSQLDatabaseException>ex).state = get_last_msg_state(conn)
     (<MSSQLDatabaseException>ex).line = get_last_msg_line(conn)
+    # Cancelling reads the rest of the response, with the messages in it.
     db_cancel(conn)
+    messages = conn.messages if conn is not None else _no_conn_state().messages
+    # Clear the state before calling Python code, where a pending KeyboardInterrupt
+    # may be raised. This makes a new list and leaves messages alone.
     clr_err(conn)
+    (<MSSQLDatabaseException>ex).messages = tuple([
+        exceptions.ServerMessage(
+            number, severity, state, decode_msg(conn, server),
+            decode_msg(conn, procedure), line, decode_msg(conn, text))
+        for number, severity, state, server, procedure, line, text in messages])
+    if PYMSSQL_DEBUG == 1:
+        print(f"raise_MSSQLDatabaseException(): {len(messages)} server message(s)",
+              file=sys.stderr)
     raise ex
 
 cdef void assert_connected(MSSQLConnection conn) except *:

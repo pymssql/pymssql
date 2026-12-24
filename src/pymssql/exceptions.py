@@ -25,6 +25,34 @@ All classes are also available in the :mod:`pymssql` namespace.
 """
 
 
+from __future__ import annotations
+
+import dataclasses as _dataclasses
+
+
+@_dataclasses.dataclass(frozen=True)
+class ServerMessage:
+    """A message of the server, an item of :attr:`DatabaseError.messages`.
+
+    The fields are ``number``, ``severity``, ``state``, ``server``, ``procedure``,
+    ``line`` and ``text``. ``server``, ``procedure`` and ``text`` are :class:`str`,
+    the others :class:`int`; ``procedure`` is empty outside stored procedures.
+
+    Note:
+        ``ServerMessage`` isn't part of :pep:`249` but a pymssql extension.
+
+    .. versionadded:: 2.4.9
+    """
+
+    number: int
+    severity: int
+    state: int
+    server: str
+    procedure: str
+    line: int
+    text: str
+
+
 # exception hierarchy
 class Warning(Exception):
     """Raised for important warnings, like data truncations while inserting.
@@ -51,8 +79,34 @@ class InterfaceError(Error):
 class DatabaseError(Error):
     """Raised for errors that are related to the database.
 
-    A subclass of :exc:`Error`.
+    A subclass of :exc:`Error`. It and its subclasses have attributes with the
+    details of the error, as the server or DB-Library reported it. They are a
+    pymssql extension to the DB-API 2.0. In an exception without such details,
+    ``messages`` is empty and the other attributes are ``None``.
+
+    Attributes:
+        number (int): The error number, the same as ``args[0]`` in most cases.
+        severity (int): The severity level.
+        state (int): The error state. If the connection failed, the error code of the
+            operating system, e.g. 111 for a refused connection on Linux.
+        server (str): The name of the server that reported the error.
+        procedure (str): The stored procedure that caused the error, or empty.
+        line (int): The line number in the batch or procedure.
+        messages (tuple[ServerMessage]): The errors the server reported for the
+            operation, in order, as far as they arrived before the rest of it was
+            cancelled. The other attributes describe the one that was raised.
+
+    .. versionadded:: 2.4.9
+        The attributes.
     """
+
+    number: int | None = None
+    severity: int | None = None
+    state: int | None = None
+    server: str | None = None
+    procedure: str | None = None
+    line: int | None = None
+    messages: tuple[ServerMessage, ...] = ()
 
 
 class DataError(DatabaseError):
@@ -135,3 +189,7 @@ class ColumnsWithoutNamesError(InterfaceError):
             "there are columns with no names: %r"
             % (self.columns_without_names,)
         )
+
+
+# Do not export it from pymssql, which imports * from here.
+del annotations

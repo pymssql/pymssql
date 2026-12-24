@@ -101,6 +101,20 @@ General
   ``_mssql.MSSQLStoredProcedure.execute()`` are ``None``. They used to be 0,
   whatever the procedure returned.
 
+- ``DatabaseError`` and its subclasses have the attributes ``number``,
+  ``severity``, ``state``, ``server``, ``procedure``, ``line`` and ``messages``.
+  ``messages`` has the errors the server reported for the operation, not only the
+  one that was raised, as far as they arrived before the rest of the operation was
+  cancelled. ``args`` is unchanged, and ``__cause__`` is the ``_mssql`` exception
+  (#45, #1041).
+
+- A message handler (``_mssql.MSSQLConnection.set_msghandler()``) with a ``msgno``
+  parameter gets the message number (#1041). A handler that raises an exception no
+  longer hides the error of the server.
+
+- A pickled ``_mssql.MSSQLDatabaseException`` keeps its attributes. They used to
+  be reset to zero or ``None`` when it was unpickled.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

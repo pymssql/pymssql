@@ -40,10 +40,12 @@ cdef class MSSQLConnection:
     cdef char *last_msg_str
     cdef char *last_msg_srv
     cdef char *last_msg_proc
+    cdef list messages
     cdef tuple column_names
     cdef tuple column_types
 
     cdef object msghandler
+    cdef bint msghandler_takes_number
 
     cpdef cancel(self)
     cdef void clear_metadata(self)
