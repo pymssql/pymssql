@@ -2406,6 +2406,7 @@ cdef class MSSQLStoredProcedure:
         self.procname = name
         self.params = dict()
         self.output_indexes = list()
+        self.decimal_outputs = set()
         self.param_count = 0
         self.had_positional = False
 
@@ -2464,6 +2465,9 @@ cdef class MSSQLStoredProcedure:
                 A ``uniqueidentifier`` output parameter is the exception: its
                 value is sent only if FreeTDS supports ``DBSETLCHARCONV``; older
                 versions can't send it and NULL is sent instead.
+                The number of decimals of a ``SQLDECIMAL`` or ``SQLNUMERIC`` value
+                is that of the result. The result of a NULL one is received as
+                text, which is exact for ``decimal`` parameters of the procedure.
             null (bool): Send NULL as the value of this input parameter.
             max_length (int): The maximum length of the data returned in this
                 parameter by the stored procedure.
@@ -2475,6 +2479,7 @@ cdef class MSSQLStoredProcedure:
             MSSQLDatabaseException: DB-Library rejected the parameter.
         """
         cdef int length = -1
+        cdef bint decimal_as_text = False
         cdef RETCODE rtc
         cdef BYTE status
         cdef BYTE *data
@@ -2499,6 +2504,13 @@ cdef class MSSQLStoredProcedure:
                 return
             if dbtype == SQLINTN:
                 dbtype = SQLINT4
+
+        # FreeTDS takes the scale of a decimal from its value and sends 0 for NULL,
+        # so the server would round the result to an integer. Get it as text.
+        if output and dbtype in (SQLDECIMAL, SQLNUMERIC) and (null or data == NULL):
+            dbtype = SQLVARCHAR
+            max_length = -1
+            decimal_as_text = True
 
         # A VARCHAR or VARBINARY parameter holds at most 8000 bytes; older FreeTDS
         # versions truncate longer values. Send such input values as TEXT or IMAGE,
@@ -2543,7 +2555,7 @@ cdef class MSSQLStoredProcedure:
                 length = strlen(<char *>data)
         else:
             # Fixed length data type
-            if null or (output and data == NULL and dbtype not in (SQLDECIMAL, SQLNUMERIC)):
+            if null or (output and data == NULL):
                 length = 0
             elif output and dbtype == SQLUUID and not self.conn.send_uuid_output:
                 # FreeTDS since 0.95 and without the fix rejects a
@@ -2590,6 +2602,8 @@ cdef class MSSQLStoredProcedure:
         self.params[self.param_count] = value
         if output:
             self.output_indexes.append(self.param_count)
+        if decimal_as_text:
+            self.decimal_outputs.add(self.param_count)
         self.param_count += 1
 
     def execute(self):
@@ -2643,7 +2657,8 @@ cdef class MSSQLStoredProcedure:
             not sent it yet or the connection has been used for another query.
 
         Raises:
-            MSSQLDriverException: The connection is closed.
+            MSSQLDriverException: The connection is closed, or the value of a decimal
+                output parameter is not a number.
 
         .. versionadded:: 2.4.9
         """
@@ -2676,7 +2691,14 @@ cdef class MSSQLStoredProcedure:
                     if length:
                         data = dbretdata(self.dbproc, i)
 
-                if length:
+                if length and self.output_indexes[i-1] in self.decimal_outputs:
+                    text = (<char *>data)[:length].decode('ascii', 'replace')
+                    try:
+                        value = decimal.Decimal(text)
+                    except decimal.InvalidOperation:
+                        raise MSSQLDriverException(
+                            f'Output parameter {i} is not a number: {text!r}')
+                elif length:
                     value = self.conn.convert_db_value(data, type, length)
 
                 if strlen(param_name_bytes):

@@ -70,6 +70,13 @@ class output:
             :class:`str`. It selects the SQL Server type of the parameter.
         value: The input value of the parameter, ``None`` by default.
 
+    Note:
+        The number of decimals of a :class:`decimal.Decimal` *value* is that of the
+        result, so with ``Decimal('0')`` the server rounds 1.50 to 2. Without a value
+        the result is exact if the procedure declares the parameter as ``decimal`` or
+        ``numeric``. A ``money`` result is rounded to 2 decimals and a ``float`` result
+        to 6 digits then; pass a value with enough decimals, e.g. ``Decimal('0.0000')``.
+
     Example:
         >>> cursor.callproc('CountPersons', ('John', pymssql.output(int)))
         ('John', 4)

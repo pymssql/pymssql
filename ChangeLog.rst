@@ -125,6 +125,9 @@ General
   quotes: ``'id-%(x)s'`` is then sent unchanged. Nor is there one for
   ``params=None`` without a placeholder outside quotes: the query is sent unchanged.
 
+- ``pymssql.output(decimal.Decimal)`` works without a starting value. It used to
+  fail with DB-Library error 20113.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

@@ -811,6 +811,9 @@ class MSSQLStoredProcedure:
                 A ``uniqueidentifier`` output parameter is the exception: its
                 value is sent only if FreeTDS supports ``DBSETLCHARCONV``; older
                 versions can't send it and NULL is sent instead.
+                The number of decimals of a ``SQLDECIMAL`` or ``SQLNUMERIC`` value
+                is that of the result. The result of a NULL one is received as
+                text, which is exact for ``decimal`` parameters of the procedure.
             null (bool): Send NULL as the value of this input parameter.
             max_length (int): The maximum length of the data returned in this
                 parameter by the stored procedure.
@@ -852,7 +855,8 @@ class MSSQLStoredProcedure:
             not sent it yet or the connection has been used for another query.
 
         Raises:
-            MSSQLDriverException: The connection is closed.
+            MSSQLDriverException: The connection is closed, or the value of a decimal
+                output parameter is not a number.
 
         .. versionadded:: 2.4.9
         """
