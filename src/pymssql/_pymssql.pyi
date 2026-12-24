@@ -155,7 +155,8 @@ class Connection(Generic[_Row]):
         it succeeds.
 
         Turning autocommit on rolls back the open transaction, so commit any
-        changes first. Turning it off starts a new transaction.
+        changes first. It also works if the server has already rolled the
+        transaction back. Turning autocommit off starts a new transaction.
 
         A pymssql extension to the DB-API 2.0.
 

@@ -48,6 +48,11 @@ General
 - Add ``_mssql.MSSQLConnection.execute_many()``, an alias of ``executemany()``
   named like the other ``execute_*`` methods (#904).
 
+- ``Connection.autocommit(True)`` no longer fails with error 3903 when the server
+  has already rolled the transaction back, e.g. after a conversion error (#296).
+  ``rollback()`` no longer fails in this case if the server language is not
+  English. Both also work after an uncommittable transaction (error 3998).
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================

@@ -270,7 +270,8 @@ cdef class Connection:
         it succeeds.
 
         Turning autocommit on rolls back the open transaction, so commit any
-        changes first. Turning it off starts a new transaction.
+        changes first. It also works if the server has already rolled the
+        transaction back. Turning autocommit off starts a new transaction.
 
         A pymssql extension to the DB-API 2.0.
 
@@ -285,8 +286,10 @@ cdef class Connection:
         if status == self._autocommit:
             return
 
-        tran_type = 'ROLLBACK' if status else 'BEGIN'
-        self._conn.execute_non_query('%s TRAN' % tran_type)
+        if status:
+            self._rollback_tran()
+        else:
+            self._conn.execute_non_query('BEGIN TRAN')
 
         self._autocommit = status
 
@@ -358,28 +361,21 @@ cdef class Connection:
         if self._autocommit == True:
             return
 
-        try:
-            self._conn.execute_non_query('ROLLBACK TRAN')
-        except _mssql.MSSQLException, e:
-            # PEP 249 indicates that we have contract with the user that we will
-            # always have a transaction in place if autocommit is False.
-            # Therefore, it seems logical to ignore this exception since it
-            # indicates a situation we shouldn't ever encounter anyway.  However,
-            # it can happen when an error is severe enough to cause a
-            # "batch-abort".  In that case, SQL Server *implicitly* rolls back
-            # the transaction for us (how helpful!).  But there doesn't seem
-            # to be any way for us to know if an error is severe enough to cause
-            # a batch abort:
-            #   http://stackoverflow.com/questions/5877162/why-does-microsoft-sql-server-implicitly-rollback-when-a-create-statement-fails
-            #
-            # the alternative is to do 'select @@trancount' before each rollback
-            # but that is slower and doesn't seem to offer any benefit.
-            if 'The ROLLBACK TRANSACTION request has no corresponding BEGIN TRANSACTION' not in str(e):
-                raise
+        self._rollback_tran()
         try:
             self._conn.execute_non_query('BEGIN TRAN')
         except Exception, e:
             raise OperationalError('Cannot begin transaction: ' + str(e.args[0]))
+
+    cdef _rollback_tran(self):
+        try:
+            self._conn.execute_non_query('ROLLBACK TRAN')
+        except _mssql.MSSQLDatabaseException, e:
+            # The server has already rolled the transaction back. Error 3903 says
+            # that there is none. Error 3998 comes from the previous query, before
+            # ROLLBACK is sent: its transaction could not be committed.
+            if e.number not in (3903, 3998):
+                raise
 
     cpdef bulk_copy(self,
                     table_name,
