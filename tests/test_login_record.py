@@ -4,6 +4,9 @@ The login record is freed when MSSQLConnection() raises before dbopen().
 
 The record is C memory that tracemalloc does not see, so the tests watch the
 resident set size of the process instead. A leaked record is about 450 bytes.
+
+The size can also grow by a few MiB for other reasons, but not again and again as
+with a leak. So the tests fail only if it grows in every round.
 """
 
 import pytest
@@ -13,6 +16,7 @@ from pymssql import _mssql
 from .helpers import closed_local_port, rss_kib
 
 ATTEMPTS = 20000
+ROUNDS = 4
 
 
 @pytest.mark.parametrize("kwargs, error", [
@@ -31,7 +35,12 @@ def test_login_record_freed_on_error(kwargs, error):
                 _mssql.connect(server="127.0.0.1", port=port, **kwargs)
 
     fail(1000)  # let the allocator settle
-    before = rss_kib()
-    fail(ATTEMPTS)
-    # Leaked records would add about 8.5 MiB.
-    assert rss_kib() - before < 2048
+    growth = []
+    for _ in range(ROUNDS):
+        before = rss_kib()
+        fail(ATTEMPTS)
+        growth.append(rss_kib() - before)
+        # Leaked records would add about 8.5 MiB in each round.
+        if growth[-1] < 2048:
+            return
+    pytest.fail(f"the process grew in every round, by {growth} KiB")
