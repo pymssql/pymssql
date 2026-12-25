@@ -367,6 +367,15 @@ class TestDateTimeConversion:
             retval = conn.cursor().callproc(proc_name, (value, pymssql.output(str)))
             assert retval[1] == value.isoformat(' ') + '0'
 
+    @pytest.mark.parametrize('use_datetime2', (False, True))
+    @pytest.mark.parametrize('dbtype', ('datetime', 'smalldatetime'))
+    @pytest.mark.parametrize('microsecond', (0, 120000))
+    def test_callproc_datetime_input(self, use_datetime2, dbtype, microsecond):
+        value = datetime.datetime(2024, 6, 15, 12, 34, 0, microsecond)
+        with pymssqlconn(use_datetime2=use_datetime2) as conn, stored_proc(conn._conn, dbtype) as proc_name:
+            retval = conn.cursor().callproc(proc_name, (value, pymssql.output(datetime.datetime)))
+            assert retval[1] == (value if dbtype == 'datetime' else value.replace(microsecond=0))
+
     def test_date_output_callproc_tds_7_2(self):
         with pymssqlconn(tds_version='7.2') as conn, stored_proc(conn._conn, 'date') as proc_name:
             retval = conn.cursor().callproc(proc_name, (

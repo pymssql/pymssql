@@ -1668,8 +1668,9 @@ cdef class MSSQLConnection:
         if dbtype[0] in (SQLDATETIM4, SQLDATETIME):
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
-            # DATETIME parameters reject text with more than three fractional digits.
-            precision = 'microseconds' if self.use_datetime2 else 'milliseconds'
+            # DATETIME parameters reject text with more than three fractional
+            # digits, so send six only if the value needs them.
+            precision = 'microseconds' if self.use_datetime2 and value.microsecond % 1000 else 'milliseconds'
             value = value.replace(tzinfo=None).isoformat(' ', precision).encode(self.charset)
             dbtype[0] = SQLCHAR
             
