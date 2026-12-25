@@ -241,6 +241,9 @@ class MSSQLConnection:
             parameters are sent with microseconds, as ``DATETIME2`` accepts,
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`datetime2`.
+            ``DATETIME`` and ``SMALLDATETIME`` do not accept microseconds:
+            ``execute()`` then fails for every datetime sent to these types, and
+            ``callproc()`` for those that are not whole milliseconds.
         conn_properties (str | Iterable[str]): SQL queries to send to the server
             after the connection is established. An iterable is joined with
             spaces. When ``None``, the default is:
@@ -734,6 +737,7 @@ class MSSQLConnection:
         element: Sequence[SqlValue],
         column_ids: Sequence[int] | None,
         column_types: dict[int, str | None],
+        column_scales: dict[int, int],
     ) -> None:
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
 

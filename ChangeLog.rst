@@ -179,7 +179,8 @@ General
 - DATETIME2 and DATETIMEOFFSET preserve microseconds up to the column scale.
   DATETIME rounds to the nearest 1/300 second. Out-of-range values and
   SMALLDATETIME values with seconds or microseconds raise ``ValueError``.
-  Before TDS 7.3, DATE, DATETIME2 and DATETIMEOFFSET use ISO text.
+  Before TDS 7.3, DATE, DATETIME2 and DATETIMEOFFSET use ISO text, rounded to
+  the column scale.
 
 - ``bulk_copy()`` checks dates and datetimes in sequences before sending
   rows. Iterators are checked as they are consumed; with autocommit enabled,
@@ -188,8 +189,9 @@ General
 - With ``use_datetime2=True``, ``callproc()`` sends datetimes with microseconds.
 
   Compatibility note: DATETIME and SMALLDATETIME parameters accept only whole
-  milliseconds, so other values now fail with error 8114, as they do with
-  ``execute()``. They used to be truncated.
+  milliseconds, so other values now fail with error 8114. They used to be
+  truncated. ``execute()`` already fails for every datetime sent to these types
+  with this option.
 
 - ``_mssql.MSSQLStoredProcedure.bind()`` raises ``TypeError`` for a
   ``datetime.datetime`` with ``SQLDATE``. It used to drop the time.
