@@ -158,8 +158,9 @@ General
   tables in another database (``otherdb.dbo.orders``). Text in Unicode columns
   was then garbled and identity values were not kept (follow-up to #1021).
 
-- ``bulk_copy()`` no longer garbles text in Unicode columns that follow a
-  dropped column.
+- ``bulk_copy()`` no longer garbles text in tables with dropped columns or
+  hidden period columns. In the latter, dates sent as text could also be stored
+  as different dates.
 
 - ``bulk_copy()`` raises ``ProgrammingError`` if it cannot determine the
   columns of the table. On SQL Server versions before 2012, names with
