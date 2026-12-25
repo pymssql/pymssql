@@ -1666,7 +1666,7 @@ cdef class MSSQLConnection:
             if not isinstance(value, (bytes,bytearray)):
                 raise TypeError('value can only be bytes or bytearray')
 
-            # The extra NUL byte lets bcp_bind() pass an empty value to FreeTDS.
+            # bcp_bind() needs the extra NUL byte to send an empty value.
             binValue = <BYTE *>PyMem_Malloc(len(value) + 1)
             memcpy(binValue, <char *>value, len(value))
             binValue[ len(value) ] = 0
@@ -2270,10 +2270,6 @@ cdef class MSSQLConnection:
                 position         # table_column
             )
         else:
-            # FreeTDS stores varlen 0 as NULL. With -1 it takes the length of
-            # the NUL-terminated buffer, so an empty value stays empty.
-            if length == 0:
-                length = -1
             rtc = bcp_bind(
                 dbproc,          # dbproc
                 data[0],         # varaddr
@@ -2284,6 +2280,11 @@ cdef class MSSQLConnection:
                 column_db_type,  # vartype
                 position         # table_column
             )
+            # FreeTDS stores length 0 as NULL. With -1 _bcp_get_col_data() in
+            # its bcp.c uses strlen() of the buffer, so an empty value stays
+            # empty. bcp_bind() itself rejects -1 since FreeTDS 1.6.
+            if rtc == SUCCEED and length == 0:
+                rtc = bcp_collen(dbproc, -1, position)
 
         check_cancel_and_raise(rtc, self)
 
