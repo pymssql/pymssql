@@ -2406,8 +2406,13 @@ cdef class MSSQLConnection:
         cdef int column_id = -1
         cdef object bind_value
         cdef object target
+        cdef tuple unicode_types = ('nchar', 'ntext', 'nvarchar', 'xml')
 
         log("_mssql.MSSQLBCPContext.bcp_sendrow()")
+
+        # Before TDS 7.3 SQL Server exposes these columns to BCP as NVARCHAR.
+        if (self.tds_version_tuple or (7, 3)) < (7, 3):
+            unicode_types += ('date', 'time', 'datetime2', 'datetimeoffset')
 
         try:
             datas = <BYTE**> PyMem_Calloc(length, sizeof(BYTE *))
@@ -2431,18 +2436,17 @@ cdef class MSSQLConnection:
                         bind_value = col_value
                         if isinstance(col_value, datetime.date):
                             target = column_types.get(column_id)
-                            # Before TDS 7.3 SQL Server exposes these columns to BCP as NVARCHAR.
-                            if (target in ('date', 'datetime2', 'datetimeoffset')
-                                    and (self.tds_version_tuple or (7, 3)) < (7, 3)):
+                            if target in unicode_types and target in ('date', 'datetime2', 'datetimeoffset'):
                                 _bcp_temporal(col_value, target, column_id, NULL)
-                                bind_value = col_value.isoformat().encode('utf-16le')
-                                db_type = SQLVARBINARY
+                                # Encoded below, unless FreeTDS does it.
+                                bind_value = col_value.isoformat()
+                                db_type = SQLVARCHAR
                             else:
                                 db_type = _bcp_temporal(col_value, target, column_id, &datas[idx])
                         else:
                             db_type = py2db_type(type(col_value), col_value)
                         if (self.encode_utf16 and isinstance(bind_value, unicode)
-                                and column_types.get(column_id) in ('nchar', 'ntext', 'nvarchar', 'xml')):
+                                and column_types.get(column_id) in unicode_types):
                             log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
                             bind_value = bind_value.encode('utf-16le')
                         is_none = 0
