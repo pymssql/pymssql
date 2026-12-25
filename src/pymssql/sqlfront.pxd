@@ -147,6 +147,7 @@ cdef extern from "sqlfront.h":
     cdef enum:
         SYBBINARY
         SYBBIT
+        SYBBITN
         SYBCHAR
         SYBDATETIME
         SYBDATETIME4

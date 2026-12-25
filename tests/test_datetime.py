@@ -285,6 +285,14 @@ def test_date_type_constants_keep_their_values():
     assert _mssql.SQLDATETIMEOFFSET == 43
 
 
+def test_uuid_and_bitn_type_codes():
+    """SQLUUID and SQLBITN keep the TDS type codes 36 and 104."""
+    from pymssql import _mssql
+
+    assert _mssql.SQLUUID == 36
+    assert _mssql.SQLBITN == 104
+
+
 @pytest.mark.mssql_server_required
 def test_date_time_datetime2_decode_to_exact_python_types():
     """DATE, TIME and DATETIME2 columns decode to date, time and datetime."""
