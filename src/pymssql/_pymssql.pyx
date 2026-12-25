@@ -183,7 +183,8 @@ cdef class output:
 # position, as BCP does; sys.columns.column_id has gaps after a column is dropped.
 _BULK_COPY_COLUMNS_SQL = """
 DECLARE @name nvarchar(max), @sql nvarchar(max), @tbl sysname, @db sysname;
-SET @name = %s;
+DECLARE @old_tds bit;
+SELECT @name = %s, @old_tds = %d;
 IF OBJECT_ID(N'sys.dm_exec_describe_first_result_set') IS NOT NULL
 BEGIN
     -- The server resolves the name as in any SELECT, which is not executed.
@@ -192,6 +193,25 @@ BEGIN
         TYPE_NAME(system_type_id) AS type_name
     FROM sys.dm_exec_describe_first_result_set(@name, NULL, 0)
     WHERE system_type_id IS NOT NULL';
+    -- Before TDS 7.3 date, time, datetime2 and datetimeoffset are described as
+    -- nvarchar. Look up the real types of the source columns.
+    IF @old_tds = 1
+        SELECT TOP (1) @db = source_database
+        FROM sys.dm_exec_describe_first_result_set(@name, NULL, 1)
+        WHERE source_database IS NOT NULL;
+    IF @db IS NOT NULL
+        SET @sql = N'SELECT r.column_ordinal AS position, r.is_identity_column AS is_identity,
+            TYPE_NAME(COALESCE(c.system_type_id, r.system_type_id)) AS type_name
+        FROM sys.dm_exec_describe_first_result_set(@name, NULL, 1) AS r
+        LEFT JOIN (' + QUOTENAME(@db) + N'.sys.columns AS c
+            JOIN ' + QUOTENAME(@db) + N'.sys.objects AS o ON o.object_id = c.object_id
+            JOIN ' + QUOTENAME(@db) + N'.sys.schemas AS s ON s.schema_id = o.schema_id)
+        ON r.source_database = @db
+            AND s.name = r.source_schema COLLATE Latin1_General_BIN2
+            AND o.name = r.source_table COLLATE Latin1_General_BIN2
+            AND c.name = r.source_column COLLATE Latin1_General_BIN2
+        -- The key columns of the table under a view are added as hidden ones.
+        WHERE r.system_type_id IS NOT NULL AND r.is_hidden = 0';
 END
 ELSE
 BEGIN
@@ -206,7 +226,7 @@ BEGIN
     FROM ' + ISNULL(QUOTENAME(@db) + N'.', N'') + N'sys.columns
     WHERE object_id = OBJECT_ID(@name)';
 END
-EXEC sp_executesql @sql, N'@name nvarchar(max)', @name;
+EXEC sp_executesql @sql, N'@name nvarchar(max), @db sysname', @name, @db;
 """
 
 
@@ -506,7 +526,8 @@ cdef class Connection:
         if isinstance(lookup_name, bytes):
             lookup_name = lookup_name.decode(conn._input_charset or conn.charset or 'utf-8')
 
-        conn.execute_query(_BULK_COPY_COLUMNS_SQL, lookup_name)
+        old_tds = (conn.tds_version_tuple or (7, 3)) < (7, 3)
+        conn.execute_query(_BULK_COPY_COLUMNS_SQL, (lookup_name, int(old_tds)))
         for column in conn:
             found_columns = True
             column_types[column['position']] = column['type_name']

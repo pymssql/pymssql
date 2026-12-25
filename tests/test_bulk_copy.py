@@ -588,6 +588,34 @@ class TestColumnLookup:
         conn._conn.execute_non_query("ALTER TABLE lookup_dropped DROP COLUMN junk")
         self.check(conn, "lookup_dropped", column_ids=column_ids)
 
+    def test_tds_7_2_types(self, lookup):
+        # SQL Server describes these columns as nvarchar before TDS 7.3.
+        day = datetime.date(1752, 12, 31)
+        dt = datetime.datetime(1752, 12, 31, 23, 59, 59, 123456)
+        with pymssqlconn(tds_version='7.2') as conn:
+            database = conn._conn.execute_scalar("SELECT QUOTENAME(DB_NAME())")
+            for sql in (
+                # The primary key is not in the view, and the dropped column
+                # makes column_id differ from the position.
+                "CREATE TABLE dbo.old_tds (junk INT, id INT IDENTITY PRIMARY KEY, "
+                "d DATE, dt2 DATETIME2, s DATE, t TIME, n NVARCHAR(10))",
+                "ALTER TABLE dbo.old_tds DROP COLUMN junk",
+                "CREATE VIEW dbo.old_tds_view AS SELECT n, d AS renamed, dt2, s, t FROM dbo.old_tds",
+                "USE master",
+            ):
+                conn._conn.execute_non_query(sql)
+            table = f"{database}.dbo.old_tds"
+            conn.bulk_copy(table, [(1000, day, dt, "1752-12-31", "01:02:03", "Привет")])
+            conn.bulk_copy(f"{table}_view", [("Привет", day, dt, "1752-12-31", "01:02:03")])
+            for value, column_id in ((day, 6), (dt, 2), (dt, 5)):
+                with pytest.raises(TypeError, match=f"Column {column_id}: "):
+                    conn.bulk_copy(table, [(value,)], column_ids=[column_id])
+            assert conn._conn.execute_scalar(f"""
+                SELECT COUNT(*) FROM {table}
+                WHERE d = '17521231' AND s = '17521231' AND t = '01:02:03'
+                  AND dt2 = '1752-12-31T23:59:59.123456' AND n = N'Привет'
+            """) == 2
+
     def test_missing_table(self, conn):
         with pytest.raises(_mssql.MSSQLDatabaseException, match="Invalid object name"):
             conn.bulk_copy("no_such_table", self.rows)
