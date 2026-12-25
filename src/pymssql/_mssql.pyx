@@ -50,6 +50,9 @@ cdef enum: TDS_ALL_HEADERS_SIZE = 22
 # The NVARCHAR type of the TDS protocol; sybdb.h does not define it.
 cdef enum: TDS_NVARCHAR = 231
 
+# The type code of UNIQUEIDENTIFIER, not in sybdb.h.
+cdef enum: SYBUNIQUE = 36
+
 #: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are tuples.
 ROW_FORMAT_TUPLE = 1
 #: int: Row format of :meth:`MSSQLConnection.get_iterator`: rows are dicts keyed
@@ -211,9 +214,11 @@ DECIMAL = 5
 ##################
 ## DB-LIB types ##
 ##################
+# The SQL* names are the public Python API. Use the SYB* C constants in the code
+# below: the SQL* ones are Python objects, looked up by name for every comparison.
 SQLBINARY = SYBBINARY
 SQLBIT = SYBBIT
-SQLBITN = 104
+SQLBITN = SYBBITN
 SQLCHAR = SYBCHAR
 SQLDATETIME = SYBDATETIME  # 61
 SQLDATETIM4 = SYBDATETIME4 # 58
@@ -236,7 +241,7 @@ SQLREAL = SYBREAL
 SQLTEXT = SYBTEXT
 SQLVARBINARY = SYBVARBINARY
 SQLVARCHAR = SYBVARCHAR
-SQLUUID = 36
+SQLUUID = SYBUNIQUE
 
 SQLDATE = SYBMSDATE # 40
 SQLTIME = SYBMSTIME # 41
@@ -287,7 +292,7 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
             data[0] = <BYTE *>small
             small.days = days
             small.minutes = value.hour * 60 + value.minute
-        return SQLDATETIM4
+        return SYBDATETIME4
 
     if with_time:
         seconds = value.hour * 3600 + value.minute * 60 + value.second
@@ -307,7 +312,7 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
                 data[0] = <BYTE *>dt
                 dt.dtdays = days
                 dt.dttime = ticks
-            return SQLDATETIME
+            return SYBDATETIME
         time = <DBUBIGINT>seconds * 10000000 + value.microsecond * 10
 
     if data != NULL:
@@ -323,8 +328,8 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
         dta.offset = offset
         dta.has_offset = target == 'datetimeoffset'
     if not with_time:
-        return SQLDATE
-    return SQLDATETIMEOFFSET if target == 'datetimeoffset' else SQLDATETIME2
+        return SYBMSDATE
+    return SYBMSDATETIMEOFFSET if target == 'datetimeoffset' else SYBMSDATETIME2
 
 
 cdef object _bcp_iso_text(object value, int scale):
@@ -377,28 +382,34 @@ cdef tuple TDS_ENCRYPTION_OPTIONS = ('default', 'off', 'request', 'require')
 ###################
 
 cdef dict DBTYPES = {
-    'bool': SQLBITN,
-    'str': SQLVARCHAR,
-    'unicode': SQLVARCHAR,
-    'Decimal': SQLDECIMAL,
-    'datetime': SQLDATETIME,
-    'date': SQLDATE,
-    'float': SQLFLT8,
-    'bytes': SQLVARBINARY,
-    'bytearray': SQLVARBINARY,
+    'bool': SYBBITN,
+    'str': SYBVARCHAR,
+    'unicode': SYBVARCHAR,
+    'Decimal': SYBDECIMAL,
+    'datetime': SYBDATETIME,
+    'date': SYBMSDATE,
+    'float': SYBFLT8,
+    'bytes': SYBVARBINARY,
+    'bytearray': SYBVARBINARY,
     #Dump type for work vith None
-    'NoneType': SQLVARCHAR,
+    'NoneType': SYBVARCHAR,
 }
 
 cpdef int py2db_type(py_type, value) except -1:
+    # Avoid looking up the name of the most common types.
+    if py_type is unicode:
+        return SYBVARCHAR
+    if py_type is float:
+        return SYBFLT8
+
     try:
-        type_name = py_type.__name__
+        type_name = 'int' if py_type is int else py_type.__name__
 
         if type_name == 'int':
             if value is not None and value >= -2147483648 and value <= 2147483647:  # -2^31 - 2^31-1
-                return SQLINTN
+                return SYBINTN
             else:
-                return SQLINT8
+                return SYBINT8
 
         return DBTYPES[type_name]
 
@@ -1512,36 +1523,36 @@ cdef class MSSQLConnection:
         if (PYMSSQL_DEBUG == 1):
             sys.stderr.write("convert_db_value: dbtype = %d; length = %d\n" % (dbtype, length))
 
-        if dbtype == SQLBIT:
+        if dbtype == SYBBIT:
             return bool(<int>(<DBBIT *>data)[0])
 
-        elif dbtype == SQLINT1:
+        elif dbtype == SYBINT1:
             return int(<int>(<DBTINYINT *>data)[0])
 
-        elif dbtype == SQLINT2:
+        elif dbtype == SYBINT2:
             return int(<int>(<DBSMALLINT *>data)[0])
 
-        elif dbtype == SQLINT4:
+        elif dbtype == SYBINT4:
             return int(<int>(<DBINT *>data)[0])
 
-        elif dbtype == SQLINT8:
+        elif dbtype == SYBINT8:
             return int(<PY_LONG_LONG>(<PY_LONG_LONG *>data)[0])
 
-        elif dbtype == SQLFLT4:
+        elif dbtype == SYBREAL:
             return float(<float>(<DBREAL *>data)[0])
 
-        elif dbtype == SQLFLT8:
+        elif dbtype == SYBFLT8:
             return float(<double>(<DBFLT8 *>data)[0])
 
-        elif dbtype in (SQLMONEY, SQLMONEY4, SQLNUMERIC, SQLDECIMAL):
+        elif dbtype in (SYBMONEY, SYBMONEY4, SYBNUMERIC, SYBDECIMAL):
             dbcol.SizeOfStruct = sizeof(dbcol)
 
-            if dbtype in (SQLMONEY, SQLMONEY4):
+            if dbtype in (SYBMONEY, SYBMONEY4):
                 precision = 4
             else:
                 precision = 0
 
-            converted_length = dbconvert(self.dbproc, dbtype, data, -1, SQLCHAR,
+            converted_length = dbconvert(self.dbproc, dbtype, data, -1, SYBCHAR,
                 <BYTE *>buf, NUMERIC_BUF_SZ)
 
             with decimal.localcontext() as ctx:
@@ -1549,32 +1560,32 @@ cdef class MSSQLConnection:
                 ctx.prec = precision if precision > 0 else 1
                 return decimal.Decimal(_remove_locale(buf, converted_length).decode(self._charset))
 
-        elif dbtype in (SQLDATETIM4, SQLDATETIME, SQLDATETIME2):
+        elif dbtype in (SYBDATETIME4, SYBDATETIME, SYBMSDATETIME2):
             dbanydatecrack(self.dbproc, &di, dbtype, data)
             return datetime.datetime(di.year, di.month, di.day,
                 di.hour, di.minute, di.second, di.nanosecond // 1000)
 
-        elif dbtype == SQLDATETIMEOFFSET:
+        elif dbtype == SYBMSDATETIMEOFFSET:
             dbanydatecrack(self.dbproc, &di, dbtype, data)
             tz = datetime.timezone(datetime.timedelta(minutes=di.tzone))
             return datetime.datetime(di.year, di.month, di.day,
                 di.hour, di.minute, di.second, di.nanosecond // 1000, tz)
 
-        elif dbtype == SQLDATE:
+        elif dbtype == SYBMSDATE:
             dbanydatecrack(self.dbproc, &di, dbtype, data)
             return datetime.date(di.year, di.month, di.day)
 
-        elif dbtype == SQLTIME:
+        elif dbtype == SYBMSTIME:
             dbanydatecrack(self.dbproc, &di, dbtype, data)
             return datetime.time(di.hour, di.minute, di.second, di.nanosecond // 1000)
 
-        elif dbtype in (SQLVARCHAR, SQLCHAR, SQLTEXT):
+        elif dbtype in (SYBVARCHAR, SYBCHAR, SYBTEXT):
             if strlen(self._charset):
                 return (<char *>data)[:length].decode(self._charset)
             else:
                 return (<char *>data)[:length]
 
-        elif dbtype == SQLUUID:
+        elif dbtype == SYBUNIQUE:
             return uuid.UUID(bytes_le=(<char *>data)[:length])
 
         else:
@@ -1601,7 +1612,7 @@ cdef class MSSQLConnection:
             dbValue[0] = <BYTE *>NULL
             return 0
 
-        if dbtype[0] in (SQLBIT, SQLBITN):
+        if dbtype[0] in (SYBBIT, SYBBITN):
             # FreeTDS reads a single byte, allocate exactly that so the
             # value is right on big-endian platforms too. Convert through
             # int, as before, so that a non-numeric value such as '0' still
@@ -1611,10 +1622,10 @@ cdef class MSSQLConnection:
             dbValue[0] = <BYTE *>tinyValue
             return 0
 
-        if dbtype[0] == SQLINTN:
-            dbtype[0] = SQLINT4
+        if dbtype[0] == SYBINTN:
+            dbtype[0] = SYBINT4
 
-        if dbtype[0] == SQLINT1:
+        if dbtype[0] == SYBINT1:
             if value > 255:
                 raise MSSQLDriverException('value cannot be larger than 255')
             elif value < 0:
@@ -1624,7 +1635,7 @@ cdef class MSSQLConnection:
             dbValue[0] = <BYTE *>tinyValue
             return 0
 
-        if dbtype[0] == SQLINT2:
+        if dbtype[0] == SYBINT2:
             if value > 32767:
                 raise MSSQLDriverException('value cannot be larger than 32767')
             elif value < -32768:
@@ -1634,7 +1645,7 @@ cdef class MSSQLConnection:
             dbValue[0] = <BYTE *>smallValue
             return 0
 
-        if dbtype[0] == SQLINT4:
+        if dbtype[0] == SYBINT4:
             if value > MAX_INT:
                 raise MSSQLDriverException('value cannot be larger than %d' % MAX_INT)
             elif value < MIN_INT:
@@ -1644,30 +1655,30 @@ cdef class MSSQLConnection:
             dbValue[0] = <BYTE *><DBINT *>intValue
             return 0
 
-        if dbtype[0] == SQLINT8:
+        if dbtype[0] == SYBINT8:
             longValue = <PY_LONG_LONG *>PyMem_Malloc(sizeof(PY_LONG_LONG))
             longValue[0] = <PY_LONG_LONG>value
             dbValue[0] = <BYTE *>longValue
             return 0
 
-        if dbtype[0] in (SQLFLT4, SQLREAL):
+        if dbtype[0] == SYBREAL:
             fltValue = <float *>PyMem_Malloc(sizeof(float))
             fltValue[0] = <float>value
             dbValue[0] = <BYTE *><DBREAL *>fltValue
             return 0
 
-        if dbtype[0] == SQLFLT8:
+        if dbtype[0] == SYBFLT8:
             dblValue = <double *>PyMem_Malloc(sizeof(double))
             dblValue[0] = <double>value
             dbValue[0] = <BYTE *><DBFLT8 *>dblValue
             return 0
 
-        if dbtype[0] == SQLDATE:
+        if dbtype[0] == SYBMSDATE:
             # datetime is a subclass of date; binding one here would drop the time.
             if isinstance(value, datetime.datetime) or not isinstance(value, datetime.date):
                 raise TypeError(f'value can only be a datetime.date, got {type(value)}')
             value = value.strftime(f'{value.year:04}-%m-%d').encode(self.charset)
-            dbtype[0] = SQLCHAR
+            dbtype[0] = SYBCHAR
             strValue = <char *>PyMem_Malloc(len(value) + 1)
             tmp = value
             strncpy(strValue, tmp, len(value) + 1)
@@ -1676,12 +1687,12 @@ cdef class MSSQLConnection:
             length[0] = len(value)
             return 0
 
-        if dbtype[0] == SQLTIME:
+        if dbtype[0] == SYBMSTIME:
             if not isinstance(value, datetime.time):
                 raise TypeError(f'value can only be a datetime.time, got {type(value)}')
             value = value.strftime('%H:%M:%S.%f')
             value = value.encode(self.charset)
-            dbtype[0] = SQLCHAR
+            dbtype[0] = SYBCHAR
             
             # Allocate memory and copy the string value
             strValue = <char *>PyMem_Malloc(len(value) + 1)
@@ -1692,12 +1703,12 @@ cdef class MSSQLConnection:
             length[0] = len(value)
             return 0
 
-        if dbtype[0] == SQLDATETIME2:
+        if dbtype[0] == SYBMSDATETIME2:
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
             # For DATETIME2, convert to string representation
             value = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.%f').encode(self.charset)
-            dbtype[0] = SQLCHAR
+            dbtype[0] = SYBCHAR
             
             # Allocate memory and copy the string value
             strValue = <char *>PyMem_Malloc(len(value) + 1)
@@ -1708,14 +1719,14 @@ cdef class MSSQLConnection:
             length[0] = len(value)
             return 0
 
-        if dbtype[0] in (SQLDATETIM4, SQLDATETIME):
+        if dbtype[0] in (SYBDATETIME4, SYBDATETIME):
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
             # DATETIME parameters reject text with more than three fractional
             # digits, so send six only if the value needs them.
             precision = 'microseconds' if self.use_datetime2 and value.microsecond % 1000 else 'milliseconds'
             value = value.replace(tzinfo=None).isoformat(' ', precision).encode(self.charset)
-            dbtype[0] = SQLCHAR
+            dbtype[0] = SYBCHAR
             
             # Allocate memory and copy the string value
             strValue = <char *>PyMem_Malloc(len(value) + 1)
@@ -1726,7 +1737,7 @@ cdef class MSSQLConnection:
             length[0] = len(value)
             return 0
 
-        if dbtype[0] == SQLDATETIMEOFFSET:
+        if dbtype[0] == SYBMSDATETIMEOFFSET:
             if not isinstance(value, datetime.datetime):
                 raise TypeError(f'value can only be a datetime.datetime, got {type(value)}')
             t = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.%f')
@@ -1734,10 +1745,10 @@ cdef class MSSQLConnection:
             if tz:
                 t = f"{t} {tz}"
             value = t.encode(self.charset)
-            dbtype[0] = SQLCHAR
+            dbtype[0] = SYBCHAR
 
 
-        if dbtype[0] in (SQLNUMERIC, SQLDECIMAL):
+        if dbtype[0] in (SYBNUMERIC, SYBDECIMAL):
             # There seems to be no harm in setting precision higher than
             # necessary
             decimal_type_info.precision = 33
@@ -1753,7 +1764,7 @@ cdef class MSSQLConnection:
             decValue = <DBDECIMAL *>PyMem_Malloc(sizeof(DBDECIMAL))
             length[0] = dbconvert_ps(
                 self.dbproc,
-                SQLCHAR,
+                SYBCHAR,
                 bytes_value,
                 -1,
                 dbtype[0],
@@ -1770,7 +1781,7 @@ cdef class MSSQLConnection:
 
             return 0
 
-        if dbtype[0] in (SQLMONEY, SQLMONEY4, SQLNUMERIC, SQLDECIMAL):
+        if dbtype[0] in (SYBMONEY, SYBMONEY4, SYBNUMERIC, SYBDECIMAL):
             if type(value) in (int, bytes):
                 value = decimal.Decimal(value)
 
@@ -1778,9 +1789,9 @@ cdef class MSSQLConnection:
                 raise TypeError('value can only be a Decimal')
 
             value = str(value)
-            dbtype[0] = SQLCHAR
+            dbtype[0] = SYBCHAR
 
-        if dbtype[0] in (SQLVARCHAR, SQLCHAR, SQLTEXT):
+        if dbtype[0] in (SYBVARCHAR, SYBCHAR, SYBTEXT):
             if not hasattr(value, 'startswith'):
                 raise TypeError('value must be a string type')
 
@@ -1797,7 +1808,7 @@ cdef class MSSQLConnection:
             length[0] = len(value)
             return 0
 
-        if dbtype[0] in (SQLBINARY, SQLVARBINARY, SQLIMAGE):
+        if dbtype[0] in (SYBBINARY, SYBVARBINARY, SYBIMAGE):
             if not isinstance(value, (bytes,bytearray)):
                 raise TypeError('value can only be bytes or bytearray')
 
@@ -1809,7 +1820,7 @@ cdef class MSSQLConnection:
             dbValue[0] = <BYTE *>binValue
             return 0
 
-        if dbtype[0] == SQLUUID:
+        if dbtype[0] == SYBUNIQUE:
             binValue = <BYTE *>PyMem_Malloc(16)
             memcpy(binValue, <char *>value.bytes_le, 16)
             length[0] = 16
@@ -2402,7 +2413,7 @@ cdef class MSSQLConnection:
                 0,               # varlen
                 NULL,            # terminator
                 0,               # termlen
-                SQLVARCHAR,      # vartype
+                SYBVARCHAR,      # vartype
                 position         # table_column
             )
         else:
@@ -2479,7 +2490,7 @@ cdef class MSSQLConnection:
                                 _bcp_temporal(col_value, target, column_id, NULL)
                                 # Encoded below, unless FreeTDS does it.
                                 bind_value = _bcp_iso_text(col_value, column_scales[column_id])
-                                db_type = SQLVARCHAR
+                                db_type = SYBVARCHAR
                             else:
                                 db_type = _bcp_temporal(col_value, target, column_id, &datas[idx])
                         else:
@@ -2654,16 +2665,16 @@ cdef class MSSQLStoredProcedure:
         # We support nullable input parameters by just not binding them.
         # An output parameter is always sent, as NULL, so that the server
         # sees it and later positional parameters keep their place.
-        if dbtype in (SQLINTN, SQLBITN) and data == NULL:
+        if dbtype in (SYBINTN, SYBBITN) and data == NULL:
             if not output:
                 return
-            if dbtype == SQLINTN:
-                dbtype = SQLINT4
+            if dbtype == SYBINTN:
+                dbtype = SYBINT4
 
         # FreeTDS takes the scale of a decimal from its value and sends 0 for NULL,
         # so the server would round the result to an integer. Get it as text.
-        if output and dbtype in (SQLDECIMAL, SQLNUMERIC) and (null or data == NULL):
-            dbtype = SQLVARCHAR
+        if output and dbtype in (SYBDECIMAL, SYBNUMERIC) and (null or data == NULL):
+            dbtype = SYBVARCHAR
             max_length = -1
             decimal_as_text = True
 
@@ -2676,16 +2687,16 @@ cdef class MSSQLStoredProcedure:
         # characters, else as NTEXT, which cannot be converted to sql_variant.
         # Before TDS 7.2 FreeTDS 1.6.3 truncates NTEXT, so don't use it there.
         if data != NULL and not output and not null:
-            if dbtype in (SQLVARCHAR, SQLCHAR):
+            if dbtype in (SYBVARCHAR, SYBCHAR):
                 if length > 4000 and isinstance(value, str) and not value.isascii():
                     if len(value.encode('utf-16-le')) <= 8000:
                         dbtype = TDS_NVARCHAR
                     elif self.conn.tds_version >= 7.2:
                         dbtype = SYBNTEXT
                 elif length > 8000:
-                    dbtype = SQLTEXT
-            elif dbtype in (SQLVARBINARY, SQLBINARY) and length > 8000:
-                dbtype = SQLIMAGE
+                    dbtype = SYBTEXT
+            elif dbtype in (SYBVARBINARY, SYBBINARY) and length > 8000:
+                dbtype = SYBIMAGE
 
         # Store the converted parameter in our parameter list so we can
         # free() it later.
@@ -2699,27 +2710,27 @@ cdef class MSSQLStoredProcedure:
 
         # We may need to set the data length depending on the type being
         # passed to the server here.
-        if dbtype in (SQLVARCHAR, SQLCHAR, SQLTEXT, SQLBINARY,
-            SQLVARBINARY, SQLIMAGE, SYBNTEXT, TDS_NVARCHAR):
+        if dbtype in (SYBVARCHAR, SYBCHAR, SYBTEXT, SYBBINARY,
+            SYBVARBINARY, SYBIMAGE, SYBNTEXT, TDS_NVARCHAR):
             if null or data == NULL:
                 length = 0
                 if not output:
                     max_length = -1
             # only set the length for strings, binary may contain NULLs
-            elif dbtype in (SQLVARCHAR, SQLCHAR, SQLTEXT, SYBNTEXT, TDS_NVARCHAR):
+            elif dbtype in (SYBVARCHAR, SYBCHAR, SYBTEXT, SYBNTEXT, TDS_NVARCHAR):
                 length = strlen(<char *>data)
         else:
             # Fixed length data type
             if null or (output and data == NULL):
                 length = 0
-            elif output and dbtype == SQLUUID and not self.conn.send_uuid_output:
+            elif output and dbtype == SYBUNIQUE and not self.conn.send_uuid_output:
                 # FreeTDS since 0.95 and without the fix rejects a
                 # uniqueidentifier value in dbrpcparam(), keep sending NULL
                 length = 0
             max_length = -1
 
         # Add some monkey fixing for nullable bit types
-        if dbtype == SQLBITN:
+        if dbtype == SYBBITN:
             if output:
                 max_length = 1
                 length = 0 if (null or data == NULL) else 1
@@ -3012,15 +3023,15 @@ cdef inline int get_length(DBPROCESS *dbproc, int row_info, int col) nogil:
 ## Helper Functions ##
 ######################
 cdef int get_api_coltype(int coltype):
-    if coltype in (SQLBIT, SQLINT1, SQLINT2, SQLINT4, SQLINT8, SQLINTN,
-            SQLFLT4, SQLFLT8, SQLFLTN):
+    if coltype in (SYBBIT, SYBINT1, SYBINT2, SYBINT4, SYBINT8, SYBINTN,
+            SYBREAL, SYBFLT8, SYBFLTN):
         return NUMBER
-    elif coltype in (SQLMONEY, SQLMONEY4, SQLMONEYN, SQLNUMERIC,
-            SQLDECIMAL):
+    elif coltype in (SYBMONEY, SYBMONEY4, SYBMONEYN, SYBNUMERIC,
+            SYBDECIMAL):
         return DECIMAL
-    elif coltype in (SQLDATETIME, SQLDATETIM4, SQLDATETIMN):
+    elif coltype in (SYBDATETIME, SYBDATETIME4, SYBDATETIMN):
         return DATETIME
-    elif coltype in (SQLVARCHAR, SQLCHAR, SQLTEXT):
+    elif coltype in (SYBVARCHAR, SYBCHAR, SYBTEXT):
         return STRING
     else:
         return BINARY

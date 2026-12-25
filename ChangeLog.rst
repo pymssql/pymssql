@@ -206,6 +206,8 @@ General
   With an initial date, ``pymssql.output(datetime.date, value)`` sends the
   date as text and returns a ``str`` for both DATE and DATETIME parameters.
 
+- Fetching rows and ``bulk_copy()`` are faster, most of all for strings.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
