@@ -95,6 +95,7 @@ from libc.string cimport strlen, strncpy, memcpy, memset
 
 cimport cython
 from cpython cimport bool
+from cpython.datetime cimport PyDate_Check, import_datetime
 from cpython.mem cimport PyMem_Calloc, PyMem_Malloc, PyMem_Free
 from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
@@ -174,6 +175,13 @@ cdef bytes HOSTNAME = socket.gethostname().encode('utf-8')
 # Store the 32bit int limit values
 cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
+
+import_datetime()
+
+# Column types that BCP takes as UTF-16 text: always, and before TDS 7.3, where
+# SQL Server exposes the newer date and time types to BCP as NVARCHAR.
+cdef tuple UNICODE_TYPES = ('nchar', 'ntext', 'nvarchar', 'xml')
+cdef tuple TDS_7_3_TYPES = ('date', 'time', 'datetime2', 'datetimeoffset')
 
 cdef int SQL_DATETIME_EPOCH = datetime.date(1900, 1, 1).toordinal()
 cdef int SQL_DATETIME_MAX_DAY = datetime.date.max.toordinal() - SQL_DATETIME_EPOCH
@@ -324,7 +332,7 @@ cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) 
     cdef int column_id
     for row in rows:
         for idx, value in enumerate(row):
-            if isinstance(value, datetime.date):
+            if PyDate_Check(value):
                 if column_ids is not None and idx >= len(column_ids):
                     raise ValueError("Too few column IDs provided")
                 column_id = idx + 1 if column_ids is None else column_ids[idx]
@@ -1052,7 +1060,7 @@ cdef class MSSQLConnection:
             changed from ``8.0`` to ``7.1``.
         """
         def __get__(self):
-            cdef int version = dbtds(self.dbproc)
+            cdef int version = self.dbtds_version
             if version == 12:
                 return 7.4
             elif version == 11:
@@ -1079,7 +1087,7 @@ cdef class MSSQLConnection:
         .. versionadded:: 2.2.0
         """
         def __get__(self):
-            cdef int version = dbtds(self.dbproc)
+            cdef int version = self.dbtds_version
             if version == 12:
                 return (7, 4)
             elif version == 11:
@@ -1274,6 +1282,8 @@ cdef class MSSQLConnection:
         log("_mssql.MSSQLConnection.__init__() -> attached connection to dbproc user data")
 
         self._connected = 1
+        self.dbtds_version = dbtds(self.dbproc)
+        self.before_tds_7_3 = 0 < self.dbtds_version < 11
 
         # Size executemany() batches to the server's limit for the packet size
         # negotiated at login; keep the default if the size is unknown.
@@ -1442,6 +1452,8 @@ cdef class MSSQLConnection:
             with nogil:
                 dbclose(self.dbproc)
             self.dbproc = NULL
+            self.dbtds_version = 0
+            self.before_tds_7_3 = False
 
         if self._connected:
             self.mark_disconnected()
@@ -2407,13 +2419,8 @@ cdef class MSSQLConnection:
         cdef int column_id = -1
         cdef object bind_value
         cdef object target
-        cdef tuple unicode_types = ('nchar', 'ntext', 'nvarchar', 'xml')
 
         log("_mssql.MSSQLBCPContext.bcp_sendrow()")
-
-        # Before TDS 7.3 SQL Server exposes these columns to BCP as NVARCHAR.
-        if (self.tds_version_tuple or (7, 3)) < (7, 3):
-            unicode_types += ('date', 'time', 'datetime2', 'datetimeoffset')
 
         try:
             datas = <BYTE**> PyMem_Calloc(length, sizeof(BYTE *))
@@ -2435,9 +2442,9 @@ cdef class MSSQLConnection:
                         is_none = 1
                     else:
                         bind_value = col_value
-                        if isinstance(col_value, datetime.date):
+                        if PyDate_Check(col_value):
                             target = column_types.get(column_id)
-                            if target in unicode_types and target in ('date', 'datetime2', 'datetimeoffset'):
+                            if self.before_tds_7_3 and target in TDS_7_3_TYPES:
                                 _bcp_temporal(col_value, target, column_id, NULL)
                                 # Encoded below, unless FreeTDS does it.
                                 bind_value = col_value.isoformat()
@@ -2446,10 +2453,11 @@ cdef class MSSQLConnection:
                                 db_type = _bcp_temporal(col_value, target, column_id, &datas[idx])
                         else:
                             db_type = py2db_type(type(col_value), col_value)
-                        if (self.encode_utf16 and isinstance(bind_value, unicode)
-                                and column_types.get(column_id) in unicode_types):
-                            log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
-                            bind_value = bind_value.encode('utf-16le')
+                        if self.encode_utf16 and isinstance(bind_value, unicode):
+                            target = column_types.get(column_id)
+                            if target in UNICODE_TYPES or (self.before_tds_7_3 and target in TDS_7_3_TYPES):
+                                log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
+                                bind_value = bind_value.encode('utf-16le')
                         is_none = 0
                     self.bcp_bind(bind_value, is_none, db_type, column_id, &datas[idx])
                 rtc = bcp_sendrow(dbproc)

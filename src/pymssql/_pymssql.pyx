@@ -526,8 +526,7 @@ cdef class Connection:
         if isinstance(lookup_name, bytes):
             lookup_name = lookup_name.decode(conn._input_charset or conn.charset or 'utf-8')
 
-        old_tds = (conn.tds_version_tuple or (7, 3)) < (7, 3)
-        conn.execute_query(_BULK_COPY_COLUMNS_SQL, (lookup_name, int(old_tds)))
+        conn.execute_query(_BULK_COPY_COLUMNS_SQL, (lookup_name, int(conn.before_tds_7_3)))
         for column in conn:
             found_columns = True
             column_types[column['position']] = column['type_name']
@@ -785,12 +784,15 @@ cdef class Cursor:
                 and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
         """
+        cdef _mssql.MSSQLConnection conn
+
         self.description = None
         self._rownumber = 0
         self._returnvalue = None
         self._proc = None
         try:
-            proc = self._source._conn.init_procedure(procname)
+            conn = self._source._conn
+            proc = conn.init_procedure(procname)
             for parameter in parameters:
                 if type(parameter) is output:
                     param_type = parameter.type
@@ -804,9 +806,7 @@ cdef class Cursor:
                 db_type = _mssql.py2db_type(param_type, param_value)
                 # A date with no value is declared as DATE, which only exists
                 # from TDS 7.3; a date with a value is sent as text.
-                if (db_type == _mssql.SQLDATE and param_value is None
-                        and self._source._conn.tds_version_tuple is not None
-                        and self._source._conn.tds_version_tuple < (7, 3)):
+                if db_type == _mssql.SQLDATE and param_value is None and conn.before_tds_7_3:
                     db_type = _mssql.SQLDATETIME
 
                 proc.bind(param_value, db_type, output=param_output)

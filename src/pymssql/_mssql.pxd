@@ -23,6 +23,12 @@ cdef class MSSQLConnection:
 
     # class internal variables
     cdef DBPROCESS *dbproc
+    # The dbtds() code of the TDS version negotiated at login, which is fixed for
+    # the life of the connection; 0 if not connected.
+    cdef int dbtds_version
+    # Whether that version is known and has no DATE, TIME, DATETIME2 and
+    # DATETIMEOFFSET types.
+    cdef bint before_tds_7_3
     # The MSSQLStoredProcedure prepared last; only compared, never dereferenced.
     cdef void *prepared_call
     # Counts queries and procedure calls, to tell whose results are current.
