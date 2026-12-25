@@ -185,6 +185,15 @@ General
   rows. Iterators are checked as they are consumed; with autocommit enabled,
   an error can leave earlier batches committed.
 
+- With ``use_datetime2=True``, ``callproc()`` sends datetimes with microseconds.
+
+  Compatibility note: DATETIME and SMALLDATETIME parameters accept only whole
+  milliseconds, so other values now fail with error 8114, as they do with
+  ``execute()``. They used to be truncated.
+
+- ``_mssql.MSSQLStoredProcedure.bind()`` raises ``TypeError`` for a
+  ``datetime.datetime`` with ``SQLDATE``. It used to drop the time.
+
 - Behaviour change: with no initial value, ``pymssql.output(datetime.date)``
   now declares the parameter as DATE and returns a ``datetime.date`` instead
   of a ``datetime.datetime``. If the procedure's output parameter is DATETIME,
