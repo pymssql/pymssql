@@ -327,6 +327,34 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
     return SQLDATETIMEOFFSET if target == 'datetimeoffset' else SQLDATETIME2
 
 
+cdef object _bcp_iso_text(object value, int scale):
+    """Format a date or datetime checked by _bcp_temporal() for a column of this scale.
+
+    Longer text does not fit in the column, so round to the scale like the server.
+    """
+    cdef int unit, rest
+    if not isinstance(value, datetime.datetime):
+        return value.isoformat()
+    offset = value.utcoffset()
+    value = datetime.datetime(
+        value.year, value.month, value.day, value.hour, value.minute, value.second,
+        value.microsecond, None if offset is None else datetime.timezone(offset))
+    if scale < 6:
+        unit = <int>(10 ** (6 - scale))
+        rest = value.microsecond % unit
+        value -= datetime.timedelta(microseconds=rest)
+        if rest * 2 >= unit:
+            try:
+                rounded = value + datetime.timedelta(microseconds=unit)
+                if offset is not None:
+                    rounded.astimezone(datetime.timezone.utc)
+                value = rounded
+            except OverflowError:
+                pass  # The last moment of the range is truncated instead.
+    text = value.isoformat(timespec='microseconds')
+    return text[:19] + (text[19:26][:scale + 1] if value.microsecond else '') + text[26:]
+
+
 cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) except *:
     cdef Py_ssize_t idx
     cdef int column_id
@@ -870,6 +898,9 @@ cdef class MSSQLConnection:
             parameters are sent with microseconds, as ``DATETIME2`` accepts,
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`datetime2`.
+            ``DATETIME`` and ``SMALLDATETIME`` do not accept microseconds:
+            ``execute()`` then fails for every datetime sent to these types, and
+            ``callproc()`` for those that are not whole milliseconds.
         conn_properties (str | Iterable[str]): SQL queries to send to the server
             after the connection is established. An iterable is joined with
             spaces. When ``None``, the default is:
@@ -2404,7 +2435,7 @@ cdef class MSSQLConnection:
         if rows_inserted == -1:
             raise_MSSQLDatabaseException(self)
 
-    cpdef bcp_sendrow(self, object element, object column_ids, dict column_types):
+    cpdef bcp_sendrow(self, object element, object column_ids, dict column_types, dict column_scales):
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
 
         :meta private:
@@ -2447,7 +2478,7 @@ cdef class MSSQLConnection:
                             if self.before_tds_7_3 and target in TDS_7_3_TYPES:
                                 _bcp_temporal(col_value, target, column_id, NULL)
                                 # Encoded below, unless FreeTDS does it.
-                                bind_value = col_value.isoformat()
+                                bind_value = _bcp_iso_text(col_value, column_scales[column_id])
                                 db_type = SQLVARCHAR
                             else:
                                 db_type = _bcp_temporal(col_value, target, column_id, &datas[idx])

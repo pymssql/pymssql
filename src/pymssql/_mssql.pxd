@@ -76,7 +76,7 @@ cdef class MSSQLConnection:
     cdef bcp_keep_identity(self)
     cdef bcp_bind(self, object value, int is_none, int column_db_type, int position, BYTE **data)
     cdef bcp_batch(self)
-    cpdef bcp_sendrow(self, object element, object column_ids, dict column_types)
+    cpdef bcp_sendrow(self, object element, object column_ids, dict column_types, dict column_scales)
     cdef bcp_done(self)
 
 

@@ -190,7 +190,7 @@ BEGIN
     -- The server resolves the name as in any SELECT, which is not executed.
     SET @name = N'SELECT * FROM ' + @name;
     SET @sql = N'SELECT column_ordinal AS position, is_identity_column AS is_identity,
-        TYPE_NAME(system_type_id) AS type_name
+        TYPE_NAME(system_type_id) AS type_name, scale
     FROM sys.dm_exec_describe_first_result_set(@name, NULL, 0)
     WHERE system_type_id IS NOT NULL';
     -- Before TDS 7.3 date, time, datetime2 and datetimeoffset are described as
@@ -201,7 +201,8 @@ BEGIN
         WHERE source_database IS NOT NULL;
     IF @db IS NOT NULL
         SET @sql = N'SELECT r.column_ordinal AS position, r.is_identity_column AS is_identity,
-            TYPE_NAME(COALESCE(c.system_type_id, r.system_type_id)) AS type_name
+            TYPE_NAME(COALESCE(c.system_type_id, r.system_type_id)) AS type_name,
+            COALESCE(c.scale, r.scale) AS scale
         FROM sys.dm_exec_describe_first_result_set(@name, NULL, 1) AS r
         LEFT JOIN (' + QUOTENAME(@db) + N'.sys.columns AS c
             JOIN ' + QUOTENAME(@db) + N'.sys.objects AS o ON o.object_id = c.object_id
@@ -222,7 +223,7 @@ BEGIN
     IF LEFT(@tbl, 1) = N'#'
         SELECT @db = N'tempdb', @name = N'tempdb..' + QUOTENAME(@tbl);
     SET @sql = N'SELECT ROW_NUMBER() OVER (ORDER BY column_id) AS position, is_identity,
-        TYPE_NAME(system_type_id) AS type_name
+        TYPE_NAME(system_type_id) AS type_name, scale
     FROM ' + ISNULL(QUOTENAME(@db) + N'.', N'') + N'sys.columns
     WHERE object_id = OBJECT_ID(@name)';
 END
@@ -517,6 +518,7 @@ cdef class Connection:
         cdef int batch_counter = 0
         cdef _mssql.MSSQLConnection conn = self._conn
         cdef dict column_types = {}
+        cdef dict column_scales = {}
         cdef object identity_column_ids = set()
         cdef object column_id
         cdef bint keep_identity = False
@@ -530,6 +532,7 @@ cdef class Connection:
         for column in conn:
             found_columns = True
             column_types[column['position']] = column['type_name']
+            column_scales[column['position']] = column['scale']
             if column['is_identity']:
                 identity_column_ids.add(column['position'])
         # After an empty result the end of the batch is still unread, and
@@ -569,7 +572,7 @@ cdef class Connection:
                 conn.bcp_batch()
                 batch_counter = 0
 
-            conn.bcp_sendrow(element, column_ids, column_types)
+            conn.bcp_sendrow(element, column_ids, column_types, column_scales)
             batch_counter += 1
         conn.bcp_done()
 
@@ -1196,6 +1199,9 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             parameters are sent with microseconds, as ``DATETIME2`` accepts,
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`_mssql.datetime2`.
+            ``DATETIME`` and ``SMALLDATETIME`` do not accept microseconds:
+            ``execute()`` then fails for every datetime sent to these types, and
+            ``callproc()`` for those that are not whole milliseconds.
         packet_size (int): The network packet size to ask the server for, from
             4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
             on an encrypted connection. SQL Server limits a query to 65,535 packets,

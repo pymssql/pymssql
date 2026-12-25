@@ -787,6 +787,38 @@ class TestDate:
                   AND dto = '1752-12-31T23:59:59.123456-04:00' AND DATEPART(tzoffset, dto) = -240
             """) == 1
 
+    @pytest.mark.parametrize('scale', range(8))
+    def test_tds_7_2_scale(self, scale):
+        tz = datetime.timezone(datetime.timedelta(hours=-4))
+        values = [
+            datetime.datetime(2024, 6, 15, 23, 59, 59, microsecond)
+            for microsecond in (0, 120000, 123456, 499999, 500000, 999999)
+        ]
+        with pymssqlconn(tds_version='7.2') as conn:
+            conn._conn.execute_non_query(
+                f"CREATE TABLE #scale (id INT, dt DATETIME2({scale}), dto DATETIMEOFFSET({scale}))")
+            conn.bulk_copy('#scale', [(i, v, v.replace(tzinfo=tz)) for i, v in enumerate(values)])
+            for i, v in enumerate(values):
+                text = v.isoformat(timespec='microseconds')
+                assert conn._conn.execute_scalar(f"""
+                    SELECT COUNT(*) FROM #scale
+                    WHERE id = {i} AND dt = CAST('{text}' AS DATETIME2({scale}))
+                      AND dto = CAST('{text}-04:00' AS DATETIMEOFFSET({scale}))
+                      AND DATEPART(tzoffset, dto) = -240
+                """) == 1, v
+
+    def test_tds_7_2_scale_at_the_end_of_range(self):
+        # Rounding up would leave the range, in local time or in UTC.
+        dt = datetime.datetime.max
+        dto = dt.replace(hour=19, tzinfo=datetime.timezone(datetime.timedelta(hours=-4)))
+        with pymssqlconn(tds_version='7.2') as conn:
+            conn._conn.execute_non_query("CREATE TABLE #end (dt DATETIME2(3), dto DATETIMEOFFSET(0))")
+            conn.bulk_copy('#end', [(dt, dto)])
+            assert conn._conn.execute_scalar("""
+                SELECT COUNT(*) FROM #end
+                WHERE dt = '9999-12-31T23:59:59.999' AND dto = '9999-12-31T19:59:59-04:00'
+            """) == 1
+
     def test_none(self, conn, date_table):
         conn.bulk_copy(date_table, [(None,)], column_ids=[1])
         assert self.fetch(conn)['d'] is None

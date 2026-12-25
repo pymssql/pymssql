@@ -202,6 +202,22 @@ Python value                                       Text in the SQL
 The first two are sent with microseconds if the connection was opened with
 ``use_datetime2=True`` or the value is a ``pymssql.datetime2``.
 
+``DATETIME`` and ``SMALLDATETIME`` do not accept text with microseconds, so such a value
+fails with error 241 or 295, even if its microseconds are zero. Convert it to
+``DATETIME2`` first::
+
+    conn = pymssql.connect(server, user, password, database, use_datetime2=True)
+    cursor = conn.cursor()
+    value = datetime(2024, 3, 29, 1, 2, 3, 123456)
+
+    # "created" is a DATETIME column.
+    cursor.execute('INSERT INTO orders (created) VALUES (%s)', (value,))  # error 241
+    cursor.execute('INSERT INTO orders (created) VALUES (CAST(%s AS DATETIME2))', (value,))
+
+With ``use_datetime2=True``, ``callproc()`` sends microseconds only if the value is not in
+whole milliseconds. Such a value fails with error 8114 for a ``DATETIME`` or
+``SMALLDATETIME`` parameter, so round it first.
+
 SQL Server then converts the string to the type it is used with: the type of the column
 it is inserted into, or of the column or expression it is compared with. The result
 depends on that type:
@@ -357,7 +373,8 @@ The fastest way to insert data to a SQL Server table is often to use the bulk co
     conn.bulk_copy("example", [(1, 2)] * 1000000)
     conn.commit()
 
-.. note:: ``bulk_copy`` does not verify columns data type.
+.. note:: ``bulk_copy`` verifies the column data type only for ``datetime.date`` and
+   ``datetime.datetime`` values. It raises ``TypeError`` if they do not match.
 
 For more detail on fast data loading in SQL Server, including on bulk copy, read
 `The data loading performance guide`_ from Microsoft.
