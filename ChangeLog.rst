@@ -15,6 +15,17 @@ General
   query now gets ``stock- -1``. Queries with a space after the minus sign were not
   affected. Reported by Zackary Loevseth.
 
+- Security: ``executemany()`` with a query that ends in a ``--`` comment, as in
+  ``INSERT INTO t VALUES (%s) -- audit``, no longer puts the next query of a batch
+  into that comment. Rows were lost without an error, and a string parameter with a
+  newline allowed SQL injection. The queries of a batch are now joined with a newline
+  and ``;``. Only calls with *batch_size* or ``arraysize`` above 1 were affected.
+
+- Security: ``executemany()`` no longer batches a query with an unterminated string
+  literal, quoted name or ``/*`` comment, so the server always rejects it. In a batch
+  the next query could end the open text, and its string parameters could then be
+  executed. Only calls with *batch_size* or ``arraysize`` above 1 were affected.
+
 - Server error messages are ``str``, decoded with the connection charset
   (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
   ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.

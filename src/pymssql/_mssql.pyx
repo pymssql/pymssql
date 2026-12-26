@@ -49,6 +49,10 @@ cdef enum: TDS_MAX_PACKETS_PER_BATCH = 65535
 cdef enum: TDS_PACKET_HEADER_SIZE = 8
 cdef enum: TDS_ALL_HEADERS_SIZE = 22
 
+# Joins the queries of an executemany() batch. The newline ends a "--" comment at
+# the end of a query, which would otherwise continue into the next query.
+cdef bytes _BATCH_SEPARATOR = b"\n;"
+
 # The NVARCHAR type of the TDS protocol; sybdb.h does not define it.
 cdef enum: TDS_NVARCHAR = 231
 
@@ -2088,10 +2092,10 @@ cdef class MSSQLConnection:
     def executemany(self, query_string, seq_of_parameters, batch_size):
         """Execute a query once for each set of parameters, in batches.
 
-        The formatted queries are joined with ``;`` and sent *batch_size* at a
-        time. A batch is sent earlier if adding the next query would make it reach
-        :attr:`max_query_size`. The results of each batch are read and discarded,
-        except those of the last batch.
+        The formatted queries are joined with a newline and ``;``, and sent
+        *batch_size* at a time. A batch is sent earlier if adding the next query
+        would make it reach :attr:`max_query_size`. The results of each batch are
+        read and discarded, except those of the last batch.
 
         Args:
             query_string (str): The SQL to execute; see :meth:`execute_query` for
@@ -2110,25 +2114,30 @@ cdef class MSSQLConnection:
         log("_mssql.MSSQLConnection.executemany()")
 
         query_string = self.input_to_client(query_string)
+        if batch_size > 1 and _ends_in_open_text(query_string, self.charset):
+            # The next query would end the open text, and its values would be
+            # executed. Sent alone, the query is rejected by the server.
+            log("_mssql.MSSQLConnection.executemany() unterminated query, not batched")
+            batch_size = 1
 
         sqls_size, sqls = 0, []
         for n, params in enumerate(seq_of_parameters, start=1):
             sql = self.format_sql_command(query_string, params)
-            sqls_size += len(sql) + 1
+            sqls_size += len(sql) + len(_BATCH_SEPARATOR)
             if len(sqls) < batch_size and sqls_size < self.max_query_size:
                 sqls.append(sql)
                 if n < len(seq_of_parameters) and len(sqls) < batch_size:
                     continue
                 if PYMSSQL_DEBUG == 1:
                     print(f"\n_mssql.MSSQLConnection.executemany(1) {n=} {batch_size=} {sqls_size=} {len(sqls)=}")
-                query_string_bytes = b";".join(sqls)
+                query_string_bytes = _BATCH_SEPARATOR.join(sqls)
                 sqls_size, sqls = 0, []
             else:
                 if PYMSSQL_DEBUG == 1:
-                    sqls_size -= len(sql) + 1
+                    sqls_size -= len(sql) + len(_BATCH_SEPARATOR)
                     print(f"\n_mssql.MSSQLConnection.executemany(2) {n=} {batch_size=} {sqls_size=} {len(sqls)=}")
-                query_string_bytes = b";".join(sqls)
-                sqls_size, sqls = len(sql) + 1, [ sql ]
+                query_string_bytes = _BATCH_SEPARATOR.join(sqls)
+                sqls_size, sqls = len(sql) + len(_BATCH_SEPARATOR), [ sql ]
 
             self.format_and_run_query(query_string_bytes, NoParams, True)
             self.get_result()
@@ -2136,7 +2145,7 @@ cdef class MSSQLConnection:
         if sqls:
             if PYMSSQL_DEBUG == 1:
                 print(f"\n_mssql.MSSQLConnection.executemany(3) {n=} {batch_size=} {sqls_size=} {len(sqls)=}")
-            query_string_bytes = b";".join(sqls)
+            query_string_bytes = _BATCH_SEPARATOR.join(sqls)
             self.format_and_run_query(query_string_bytes, NoParams, True)
             self.get_result()
 
@@ -3284,6 +3293,30 @@ cdef Py_ssize_t _comment_end(source, Py_ssize_t pos, comment_mark):
         if depth == 0:
             return mark.end()
     return len(source)
+
+cdef bint _ends_in_open_text(query, charset):
+    """
+    Return True if a query ends inside a string literal, quoted name or block
+    comment. A "--" comment does not count, as a newline ends it.
+    """
+    cdef Py_ssize_t pos = 0
+    cdef Py_ssize_t end
+    if isinstance(query, bytes):
+        query = query.decode(charset, 'surrogateescape')
+    elif not isinstance(query, str):
+        return False
+    # A placeholder added after the query is found only outside such text.
+    end = len(query) + 1
+    query += '\n%s'
+    while True:
+        match = _re_pos_param_str.search(query, pos)
+        if match is None:
+            return True
+        if match.start() == end:
+            return False
+        pos = match.end()
+        if match.group() == '/*':
+            pos = _comment_end(query, pos, _re_comment_mark_str)
 
 cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8'):
 

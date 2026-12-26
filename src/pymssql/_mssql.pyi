@@ -617,10 +617,10 @@ class MSSQLConnection:
     ) -> None:
         """Execute a query once for each set of parameters, in batches.
 
-        The formatted queries are joined with ``;`` and sent *batch_size* at a
-        time. A batch is sent earlier if adding the next query would make it reach
-        :attr:`max_query_size`. The results of each batch are read and discarded,
-        except those of the last batch.
+        The formatted queries are joined with a newline and ``;``, and sent
+        *batch_size* at a time. A batch is sent earlier if adding the next query
+        would make it reach :attr:`max_query_size`. The results of each batch are
+        read and discarded, except those of the last batch.
 
         Args:
             query_string (str): The SQL to execute; see :meth:`execute_query` for
