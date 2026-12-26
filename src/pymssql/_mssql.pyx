@@ -3159,6 +3159,8 @@ cdef str _format_utcoffset(value):
     return f'{sign}{hours:02d}:{minutes:02d}'
 
 cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
+    # Subclasses can override methods such as replace() and __str__(), so use those
+    # of the base type. Otherwise the text of a value could end up outside the quotes.
 
     if value == None:
         return b'NULL'
@@ -3167,24 +3169,25 @@ cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
         return ('1' if value else '0').encode(charset)
 
     if isinstance(value, float):
-        return repr(value).encode(charset)
+        return float.__repr__(value).encode(charset)
 
     if isinstance(value, int):
-        return str(value).encode(charset)
+        return int.__repr__(value).encode(charset)
 
     if isinstance(value, decimal.Decimal):
-        return _quote_decimal(value).encode(charset)
+        return _quote_decimal(decimal.Decimal(value)).encode(charset)
 
     if isinstance(value, uuid.UUID):
         return (f"N'{value}'").encode(charset)
 
     if isinstance(value, str):
-        return ("N'" + value.replace("'", "''") + "'").encode(charset)
+        return ("N'" + str.replace(value, "'", "''") + "'").encode(charset)
 
     if isinstance(value, bytearray):
         return b'0x' + binascii.hexlify(bytes(value))
 
     if isinstance(value, bytes):
+        value = b''.join((value,))
         # see if it can be decoded as ascii if there are no null bytes
         if b'\0' not in value:
             try:

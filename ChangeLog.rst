@@ -26,6 +26,12 @@ General
   the next query could end the open text, and its string parameters could then be
   executed. Only calls with *batch_size* or ``arraysize`` above 1 were affected.
 
+- Security: a query parameter whose type is a subclass of ``str``, ``bytes``,
+  ``int``, ``float`` or ``decimal.Decimal`` is quoted by its value. Methods
+  overridden by the subclass, such as ``replace()`` or ``__str__()``, used to
+  change the SQL and could put the text outside the quotes. This also makes
+  ``markupsafe.Markup`` and members of ``class E(int, Enum)`` work as parameters.
+
 - Server error messages are ``str``, decoded with the connection charset
   (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
   ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.
