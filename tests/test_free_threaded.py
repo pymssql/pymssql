@@ -5,7 +5,10 @@ These tests specifically verify that pymssql works correctly with
 free-threaded Python builds (cp314t and later) where the GIL is removed.
 """
 
+import contextlib
 import queue
+import sys
+import sysconfig
 import threading
 import time
 import unittest
@@ -20,7 +23,12 @@ def run_threads(target, num_threads, timeout=60):
 
     The timeout is for all threads together. They are daemon threads, so that a
     hung one does not keep the test process alive.
+
+    On a free-threaded build, fail if the GIL is on: these tests would pass without
+    testing anything. Any extension module imported before can turn it on.
     """
+    if sysconfig.get_config_var('Py_GIL_DISABLED'):
+        assert not sys._is_gil_enabled(), "the GIL is on"
     threads = [threading.Thread(target=target, args=(i,), daemon=True)
                for i in range(num_threads)]
     for thread in threads:
@@ -121,10 +129,9 @@ class FreeThreadedTests(unittest.TestCase):
 
         # A connection must not be used by two threads at the same time, so the pool
         # lends each one to a single thread.
-        connections = [mssqlconn() for _ in range(pool_size)]
         pool = queue.Queue()
-        for conn in connections:
-            pool.put(conn)
+        for _ in range(pool_size):
+            pool.put(mssqlconn())
 
         def pool_operation(op_id):
             try:
@@ -137,10 +144,13 @@ class FreeThreadedTests(unittest.TestCase):
             except Exception as exc:
                 exceptions.append(exc)
 
-        run_threads(pool_operation, num_operations)
-
-        for conn in connections:
-            conn.close()
+        try:
+            run_threads(pool_operation, num_operations)
+        finally:
+            # Only those in the pool: a hung thread still uses the one it took.
+            with contextlib.suppress(queue.Empty):
+                while True:
+                    pool.get_nowait().close()
 
         self.assertEqual(exceptions, [])
 
