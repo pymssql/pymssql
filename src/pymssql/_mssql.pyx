@@ -3341,8 +3341,13 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
                 raise ValueError('more placeholders in sql than params available')
             param_val = quoted[used]
             used += 1
-        parts.append(_query_bytes(source[pos:match.start()], charset))
-        parts.append(ensure_bytes(param_val, charset))
+        before = _query_bytes(source[pos:match.start()], charset)
+        parts.append(before)
+        param_val = ensure_bytes(param_val, charset)
+        if before.endswith(b'-') and param_val.startswith(b'-'):
+            # A negative number after a minus sign: '--' would start a comment.
+            parts.append(b' ')
+        parts.append(param_val)
         pos = match.end()
     parts.append(_query_bytes(source[pos:], charset))
 

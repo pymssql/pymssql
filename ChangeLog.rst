@@ -8,6 +8,13 @@ Unreleased
 General
 -------
 
+- Security: a negative number substituted right after a minus sign, as in
+  ``stock-%s`` with ``-1``, no longer starts an SQL comment. The query used to get
+  ``stock--1``, which dropped the rest of the line, for example a ``WHERE`` clause.
+  With a string parameter later on the same line this allowed SQL injection. The
+  query now gets ``stock- -1``. Queries with a space after the minus sign were not
+  affected. Reported by Zackary Loevseth.
+
 - Server error messages are ``str``, decoded with the connection charset
   (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
   ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.

@@ -3,6 +3,8 @@
 Test parameters substitution.
 """
 
+import decimal
+
 import pytest
 
 from .helpers import eq_
@@ -238,3 +240,32 @@ def test_too_many_params():
     except ValueError as exc:
         if 'more placeholders in sql than params available' not in str(exc):
             raise
+
+
+@pytest.mark.parametrize('val, text', (
+    (-1, b'-1'), (-1.5, b'-1.5'), (decimal.Decimal('-1.5'), b'-1.5')))
+@pytest.mark.parametrize('charset', ('utf-8', 'cp932'))
+def test_negative_number_after_minus_sign(val, text, charset):
+    # "--" would start a comment
+    res = substitute_params('SELECT 5-%s, %s', (val, 'str'), charset=charset)
+    eq_(res, b"SELECT 5- " + text + b", N'str'")
+    res = substitute_params('SELECT 5-%d, %s, 5-%d', (val, 'str', val), charset=charset)
+    eq_(res, b"SELECT 5- " + text + b", N'str', 5- " + text)
+    res = substitute_params('SELECT %s-%s', (val, val), charset=charset)
+    eq_(res, b"SELECT " + text + b"- " + text)
+    res = substitute_params(
+        'SELECT 5-%(num)s, %(str)s, 5-%(num)s', {'num': val, 'str': 'str'}, charset=charset)
+    eq_(res, b"SELECT 5- " + text + b", N'str', 5- " + text)
+
+
+def test_numbers_that_need_no_space():
+    res = substitute_params('SELECT 5-%s, 5 - %s, 5+%s, %s', (1, -1, -1, -1))
+    eq_(res, b"SELECT 5-1, 5 - -1, 5+-1, -1")
+
+
+@pytest.mark.mssql_server_required
+def test_negative_number_after_minus_sign_on_server(mssql_conn):
+    text = 'x\n, 3 AS extra --'
+    mssql_conn.execute_query('SELECT 5-%s AS diff, %s AS str', (-2, text))
+    rows = [{k: v for k, v in row.items() if isinstance(k, str)} for row in mssql_conn]
+    eq_(rows, [{'diff': 7, 'str': text}])
