@@ -308,7 +308,14 @@ at a time::
     for thread in threads:
         thread.join()
 
-The same rule applies to free-threaded Python. Importing pymssql there does not turn
+A query timeout closes the connection. Do not put such a connection back in the pool;
+open a new one instead.
+
+The *login_timeout* argument of :func:`pymssql.connect()` is process-wide. Threads that
+connect at the same time should use the same value, or one can get the timeout of
+another.
+
+All of this also applies to free-threaded Python. Importing pymssql there does not turn
 the GIL on.
 
 More troubleshooting
