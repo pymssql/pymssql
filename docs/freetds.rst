@@ -28,8 +28,8 @@ Windows
 
 You can:
 
-#. Simply use our official Wheels which include FreeTDS statically linked and
-   have no SSL support.
+#. Simply use our official Wheels which include FreeTDS statically linked, with
+   SSL support.
 
 #. Build pymssql yourself. In this case you have the following choices regarding
    FreeTDS:

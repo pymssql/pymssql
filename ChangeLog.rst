@@ -2,6 +2,23 @@ Recent Changes
 ==============
 
 
+Version 2.5.1 - unreleased
+==========================
+
+General
+-------
+
+- Support strict encryption (TDS 8.0) of SQL Server 2022 and newer with
+  ``encryption='strict'``. The certificate of the server is always checked in this
+  mode. The wheels may need ``ca file`` or ``SSL_CERT_FILE`` for this; see the FAQ.
+
+- ``tds_version`` and ``tds_version_tuple`` of ``_mssql.MSSQLConnection`` report TDS
+  8.0. They were ``None`` if strict encryption was set in ``freetds.conf``, and
+  ``callproc()`` failed on such a connection.
+
+- Document that ``tds_version='8.0'`` means TDS 7.1 without ``encryption='strict'``.
+
+
 Version 2.5.0 - 2026-12-26 - Mikhail Terekhov
 =============================================
 

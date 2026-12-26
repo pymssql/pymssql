@@ -293,6 +293,36 @@ intercept the connection can pretend to be the server. To have it checked, set
 The certificate must then also match the host name of the server. The environment
 variable ``FREETDSCONF`` can be used to give the path of ``freetds.conf``.
 
+SQL Server 2022 and newer also support strict encryption (TDS 8.0), with
+``encryption='strict'``. The connection is then encrypted from its first byte, and the
+certificate is always checked: against ``ca file`` if it is set, else against the CA
+certificates of the system. It must also match the host name of the server, unless
+``check certificate hostname`` is set to ``no`` in ``freetds.conf``. If the certificate
+is for another name than the one you connect to, set ``certificate hostname`` there.
+
+pymssql was tested in this mode with SQL Server 2025 on Linux. SQL Server 2022 in a
+Linux container refused every strict connection, with error 17821 in its log. Microsoft
+documents strict encryption for Azure SQL too, but pymssql has not been tested with that.
+
+A server that does not support strict encryption closes the connection, which gives
+"Unexpected EOF from the server" (20017) in the error text. For a refused certificate,
+for example a self-signed one that is not in ``ca file``, the error is only "TDS server
+connection failed" (20002). Set the environment variable ``TDSDUMP`` to a file name to
+see the reason. That file can contain passwords. FreeTDS before 1.6 built with GnuTLS
+fails with 20002 as well if the server uses TLS 1.3.
+
+The wheels of pymssql may not find the CA certificates of the system, with
+``encryption='strict'`` as well as with ``ca file = system``. This affects Debian,
+Ubuntu and Windows, and macOS without the OpenSSL of Homebrew. Set ``ca file``, or the
+environment variable ``SSL_CERT_FILE``, to a PEM file with the CA certificates then,
+for example ``/etc/ssl/certs/ca-certificates.crt`` on Debian.
+
+The parameter ``tds_version='8.0'`` alone does not turn on strict encryption; it means
+TDS 7.1. But ``tds version = 8.0`` in ``freetds.conf`` does, even with
+``encryption='off'``, unless the parameter ``tds_version`` is given. The parameter
+overrides ``freetds.conf``, so the connection is then not strict. To be sure of strict
+encryption, pass ``encryption='strict'``.
+
 Can I use pymssql with threads?
 ===============================
 
