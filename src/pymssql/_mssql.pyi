@@ -371,8 +371,8 @@ class MSSQLConnection:
     def tds_version(self) -> float | None:
         """float: The TDS version used by this connection.
 
-        One of ``4.2``, ``5.0``, ``7.0``, ``7.1``, ``7.2``, ``7.3``, ``7.4``, or
-        ``None`` if no TDS version could be detected.
+        One of ``4.2``, ``5.0``, ``7.0``, ``7.1``, ``7.2``, ``7.3``, ``7.4``,
+        ``8.0``, or ``None`` if no TDS version could be detected.
 
         .. versionchanged:: 2.1.3
             ``7.3`` was added as a possible value.
@@ -380,6 +380,10 @@ class MSSQLConnection:
         .. versionchanged:: 2.1.4
             For correctness and consistency the value used to indicate TDS 7.1
             changed from ``8.0`` to ``7.1``.
+
+        .. versionchanged:: 2.5.1
+            ``8.0`` was added again, now for the real TDS 8.0 of strict
+            encryption.
         """
         ...
 
@@ -388,10 +392,13 @@ class MSSQLConnection:
         """tuple: The TDS version used by this connection, as a tuple.
 
         The tuple form is easier to parse and compare in code. One of ``(4, 2)``,
-        ``(5, 0)``, ``(7, 0)``, ``(7, 1)``, ``(7, 2)``, ``(7, 3)``, ``(7, 4)``, or
-        ``None`` if no TDS version could be detected.
+        ``(5, 0)``, ``(7, 0)``, ``(7, 1)``, ``(7, 2)``, ``(7, 3)``, ``(7, 4)``,
+        ``(8, 0)``, or ``None`` if no TDS version could be detected.
 
         .. versionadded:: 2.2.0
+
+        .. versionchanged:: 2.5.1
+            ``(8, 0)`` was added.
         """
         ...
 
