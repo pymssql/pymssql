@@ -330,11 +330,6 @@ def mk_long_description(numrev=1):
 
 
 setup(
-    use_scm_version={
-        "write_to": "src/pymssql/version.h",
-        "write_to_template": 'const char* PYMSSQL_VERSION = "{version}";',
-        "local_scheme": "no-local-version",
-    },
     long_description=mk_long_description(2),
     long_description_content_type='text/x-rst',
     platforms='any',
