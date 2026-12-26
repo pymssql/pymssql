@@ -273,6 +273,44 @@ but the second result set is queued until we call ``crsr.nextset()``. If that re
 
 So, if your stored procedure is going to return multiple result sets you need to make sure that you call ``.nextset()`` enough times to process them all.
 
+Can I use pymssql with threads?
+===============================
+
+Yes, but two threads must not use the same connection at the same time. This
+includes using two cursors of one connection (:data:`pymssql.threadsafety` is 1).
+Sharing a connection like this can return wrong results without an error, hang, or
+abort the process, with or without the global interpreter lock (GIL).
+
+Open one connection per thread, or use a pool that lends a connection to one thread
+at a time::
+
+    import queue
+    import threading
+
+    import pymssql
+
+    pool = queue.Queue()
+    for _ in range(5):
+        pool.put(pymssql.connect(server, user, password, "tempdb", autocommit=True))
+
+    def worker(number):
+        conn = pool.get()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT %d", (number,))
+                print(cursor.fetchone())
+        finally:
+            pool.put(conn)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+The same rule applies to free-threaded Python. Importing pymssql there does not turn
+the GIL on.
+
 More troubleshooting
 ====================
 

@@ -208,6 +208,14 @@ General
 
 - Fetching rows and ``bulk_copy()`` are faster, most of all for strings.
 
+- Importing pymssql no longer turns the global interpreter lock (GIL) on in
+  free-threaded Python: the extension modules are built with the Cython directive
+  ``freethreading_compatible``. As before, two threads must not use the same
+  connection at the same time; see "Can I use pymssql with threads?" in the FAQ.
+
+- A query no longer fails with ``TypeError`` if another thread removes the callback
+  with ``set_wait_callback(None)`` while the query runs.
+
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
 =============================================
