@@ -1186,11 +1186,11 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             ``'require'`` (encrypt everything, or fail to connect) and
             ``'strict'`` (as ``'require'``, but with TDS 8.0 and a checked
             certificate). With ``'request'`` queries and results are **not**
-            encrypted, unless the server requires encryption. ``'default'`` selects
-            the FreeTDS default, which is ``'request'`` for TDS 7.1 and later and
-            ``'off'`` otherwise.
-            When ``None``, the FreeTDS configuration (e.g. ``freetds.conf``)
-            applies. The setting applies to this connection only and does not
+            encrypted, unless the server requires encryption.
+            When ``None`` or ``'default'``, the FreeTDS configuration (e.g.
+            ``freetds.conf``) applies. If it does not set ``encryption``, FreeTDS
+            uses ``'request'`` for TDS 7.1 and later and ``'off'`` otherwise.
+            The setting applies to this connection only and does not
             require ``encryption`` in ``freetds.conf``.
             The certificate of the server is **not** checked, even with
             ``'require'``, unless ``ca file`` is set in ``freetds.conf``. With

@@ -162,3 +162,46 @@ def test_tds_version_overrides_freetds_conf(freetds_conf, tds_version, expected)
             assert connection.tds_version == expected
         finally:
             connection.close()
+
+
+def test_default_without_freetds_conf_setting(freetds_conf):
+    """encryption='default' connects, as None does. It used to fail for every server."""
+    with _TdsStub() as server:
+        freetds_conf(server)
+        connection = _connect(server, encryption="default")
+        try:
+            assert connection.connected
+        finally:
+            connection.close()
+
+
+def test_default_keeps_freetds_conf_setting(strict_server, freetds_conf):
+    """encryption='default' does not weaken the encryption set in freetds.conf."""
+    freetds_conf(strict_server, f"ca file = {CERTIFICATE}", "encryption = strict")
+    connection = _connect(strict_server, encryption="default")
+    try:
+        _assert_tds_8(connection)
+    finally:
+        connection.close()
+    assert strict_server.alpn == ["tds/8.0"]
+
+
+@pytest.mark.parametrize("encryption", ["off", "request"])
+def test_optional_encryption_without_tls(freetds_conf, encryption):
+    """'off' and 'request' connect to a server without encryption."""
+    with _TdsStub() as server:
+        freetds_conf(server)
+        connection = _connect(server, encryption=encryption)
+        try:
+            assert connection.connected
+        finally:
+            connection.close()
+
+
+def test_require_without_tls(freetds_conf):
+    """'require' refuses a server without encryption before sending the login."""
+    with _TdsStub() as server:
+        freetds_conf(server)
+        with pytest.raises(_mssql.MSSQLDatabaseException):
+            _connect(server, encryption="require")
+        assert not hasattr(server, "login")

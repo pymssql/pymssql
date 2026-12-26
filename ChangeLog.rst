@@ -18,6 +18,9 @@ General
 
 - Document that ``tds_version='8.0'`` means TDS 7.1 without ``encryption='strict'``.
 
+- Fix ``encryption='default'``, which failed with "DBSETLENCRYPTION() failed" since
+  2.4.3. It means the same as ``None``: ``freetds.conf`` or the FreeTDS default applies.
+
 
 Version 2.5.0 - 2026-12-26 - Mikhail Terekhov
 =============================================
