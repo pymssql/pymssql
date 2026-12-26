@@ -786,9 +786,11 @@ cdef int db_sqlok(DBPROCESS *dbproc) except? 0:
     # waiting on.
     # The wait_callback is a good place to do things like yield to another
     # gevent greenlet -- e.g.: gevent.socket.wait_read(read_fileno)
-    if wait_callback:
+    # Read it once: another thread may remove it between the check and the call.
+    callback = wait_callback
+    if callback:
         read_fileno = dbiordesc(dbproc)
-        wait_callback(read_fileno)
+        callback(read_fileno)
 
     # dbsqlok following dbsqlsend is the equivalent of dbsqlexec. This function
     # must be called after dbsqlsend returns SUCCEED. When dbsqlok returns,
