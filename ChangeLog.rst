@@ -2,8 +2,8 @@ Recent Changes
 ==============
 
 
-Unreleased
-==========
+Version 2.5.0 - 2026-12-26 - Mikhail Terekhov
+=============================================
 
 General
 -------
@@ -179,41 +179,43 @@ General
   ``Cursor.execute()`` does. They used to keep the values of the previous query.
 
 - bulk_copy(): store empty strings and empty binary values as empty instead of
-  NULL
+  NULL. Thanks to josham.
 
 - ``bulk_copy()`` lets the server resolve the table name when it looks up
   Unicode and identity columns. The lookup used to find nothing, without an
   error, for names such as ``dbo.#t``, ``"#t"`` and ``dbo . orders``, and for
   tables in another database (``otherdb.dbo.orders``). Text in Unicode columns
   was then garbled and identity values were not kept (follow-up to #1021).
+  Thanks to Alex Glass.
 
 - ``bulk_copy()`` no longer garbles text in tables with dropped columns or
   hidden period columns. In the latter, dates sent as text could also be stored
-  as different dates.
+  as different dates. Thanks to Alex Glass.
 
 - ``bulk_copy()`` raises ``ProgrammingError`` if it cannot determine the
   columns of the table. On SQL Server versions before 2012, names with
   spaces around the dots (e.g. ``dbo . orders``) now raise this error.
   Previously, the copy could succeed but store incorrect data. Use
-  ``dbo.orders`` instead.
+  ``dbo.orders`` instead. Thanks to Alex Glass.
 
 - ``bulk_copy()`` accepts ``datetime.date`` for DATE columns across the
   full year range (1 to 9999). ``callproc()`` also accepts ``datetime.date``.
+  Thanks to Alex Glass.
 
 - Behaviour change: ``bulk_copy()`` raises ``TypeError`` for mismatched
   dates and datetimes rather than implicitly converting them. Pass an aware
   datetime for DATETIMEOFFSET and a naive datetime for DATETIME, DATETIME2
-  or SMALLDATETIME. For character columns, supply a string.
+  or SMALLDATETIME. For character columns, supply a string. Thanks to Alex Glass.
 
 - DATETIME2 and DATETIMEOFFSET preserve microseconds up to the column scale.
   DATETIME rounds to the nearest 1/300 second. Out-of-range values and
   SMALLDATETIME values with seconds or microseconds raise ``ValueError``.
   Before TDS 7.3, DATE, DATETIME2 and DATETIMEOFFSET use ISO text, rounded to
-  the column scale.
+  the column scale. Thanks to Alex Glass.
 
 - ``bulk_copy()`` checks dates and datetimes in sequences before sending
   rows. Iterators are checked as they are consumed; with autocommit enabled,
-  an error can leave earlier batches committed.
+  an error can leave earlier batches committed. Thanks to Alex Glass.
 
 - With ``use_datetime2=True``, ``callproc()`` sends datetimes with microseconds.
 
@@ -234,6 +236,7 @@ General
 
   With an initial date, ``pymssql.output(datetime.date, value)`` sends the
   date as text and returns a ``str`` for both DATE and DATETIME parameters.
+  Thanks to Alex Glass.
 
 - Fetching rows and ``bulk_copy()`` are faster, most of all for strings.
 
