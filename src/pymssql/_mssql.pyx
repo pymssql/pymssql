@@ -1262,6 +1262,8 @@ cdef class MSSQLConnection:
                 # represent, so always use UTF-8. The requested one is still
                 # used to decode bytes passed by the application.
                 if charset.upper() != 'UTF-8':
+                    # Nothing below uses the requested one, so check it here.
+                    codecs.lookup(charset)
                     self._input_charset = charset
                 charset = 'UTF-8'
             charset_bytes = charset.encode('utf-8')

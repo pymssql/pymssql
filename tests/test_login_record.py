@@ -18,11 +18,15 @@ from .helpers import closed_local_port, rss_kib
 ATTEMPTS = 20000
 ROUNDS = 4
 
+# No charset can encode it. If FreeTDS supports DBSETLCHARCONV the user name and
+# password are encoded in UTF-8 whatever the charset is.
+LONE_SURROGATE = "\ud800"
+
 
 @pytest.mark.parametrize("kwargs, error", [
     ({"charset": "no-such-codec", "user": "u"}, LookupError),
-    ({"charset": "ascii", "user": "§"}, UnicodeEncodeError),
-    ({"charset": "ascii", "password": "§"}, UnicodeEncodeError),
+    ({"charset": "ascii", "user": LONE_SURROGATE}, UnicodeEncodeError),
+    ({"charset": "ascii", "password": LONE_SURROGATE}, UnicodeEncodeError),
     ({"tds_version": "9.9"}, _mssql.MSSQLException),
 ], ids=["unknown-charset", "user-not-in-charset", "password-not-in-charset",
         "unknown-tds-version"])

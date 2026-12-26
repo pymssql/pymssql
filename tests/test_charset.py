@@ -99,9 +99,11 @@ def test_longest_charset_name():
     """A 99-byte name passes the length check; the connect fails later.
 
     No such character set exists, so the connect still fails, but not with
-    ValueError. No user name or password is given, as they would be encoded in
-    the charset first.
+    ValueError. If FreeTDS supports DBSETLCHARCONV the name is looked up before
+    connecting, which raises LookupError. No user name or password is given, as
+    they would be encoded in the charset first.
     """
-    with pytest.raises((_mssql.MSSQLDatabaseException, _mssql.MSSQLDriverException)):
+    with pytest.raises((LookupError, _mssql.MSSQLDatabaseException,
+                        _mssql.MSSQLDriverException)):
         _mssql.connect(server="127.0.0.1", port=str(closed_local_port()),
                        charset="x" * 99)
