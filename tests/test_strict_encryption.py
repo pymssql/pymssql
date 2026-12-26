@@ -10,6 +10,7 @@ import ssl
 
 import pytest
 
+import pymssql
 from pymssql import _mssql
 
 from .test_connection_timeout import _TdsStub
@@ -89,3 +90,75 @@ def test_strict_in_freetds_conf(strict_server, freetds_conf):
         _assert_tds_8(connection)
     finally:
         connection.close()
+
+
+@pytest.mark.parametrize("tds_version", [None, "7.1", "7.4", "8.0"])
+def test_strict_parameter(strict_server, freetds_conf, tds_version):
+    """encryption='strict' gives TDS 8.0 for every tds_version."""
+    freetds_conf(strict_server, f"ca file = {CERTIFICATE}")
+    connection = _connect(strict_server, encryption="strict", tds_version=tds_version)
+    try:
+        _assert_tds_8(connection)
+    finally:
+        connection.close()
+    assert strict_server.alpn == ["tds/8.0"]
+
+
+def test_strict_dbapi_connect(strict_server, freetds_conf):
+    """pymssql.connect() accepts encryption='strict' too."""
+    freetds_conf(strict_server, f"ca file = {CERTIFICATE}")
+    connection = pymssql.connect(
+        server="localhost", port=str(strict_server.port), user="u", password="p",
+        conn_properties="", autocommit=True, encryption="strict")
+    try:
+        assert connection._conn.tds_version == 8.0
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("lines", [
+    pytest.param((), id="untrusted"),
+    pytest.param((f"ca file = {CERTIFICATE}", "certificate hostname = other.example"),
+                 id="other-host-name"),
+])
+def test_strict_checks_certificate(strict_server, freetds_conf, lines):
+    """Strict encryption refuses a wrong certificate before sending the login."""
+    freetds_conf(strict_server, *lines)
+    with pytest.raises(_mssql.MSSQLDatabaseException) as excinfo:
+        _connect(strict_server, encryption="strict")
+    assert excinfo.value.number == 20002
+    assert not hasattr(strict_server, "login")
+
+
+def test_tds_version_80_without_strict(freetds_conf):
+    """tds_version='8.0' alone still means TDS 7.1, without TLS."""
+    with _TdsStub() as server:
+        freetds_conf(server)
+        connection = _connect(server, tds_version="8.0")
+        try:
+            assert connection.tds_version == 7.1
+        finally:
+            connection.close()
+
+
+def test_tds_version_80_in_freetds_conf(strict_server, freetds_conf):
+    """'tds version = 8.0' in freetds.conf is strict, even with encryption='off'."""
+    freetds_conf(strict_server, f"ca file = {CERTIFICATE}", "tds version = 8.0")
+    connection = _connect(strict_server, encryption="off")
+    try:
+        _assert_tds_8(connection)
+    finally:
+        connection.close()
+    assert strict_server.alpn == ["tds/8.0"]
+
+
+@pytest.mark.parametrize("tds_version, expected", [("7.4", 7.4), ("8.0", 7.1)])
+def test_tds_version_overrides_freetds_conf(freetds_conf, tds_version, expected):
+    """The tds_version parameter turns off the 8.0 of freetds.conf, and so strict."""
+    with _TdsStub() as server:
+        freetds_conf(server, "tds version = 8.0")
+        connection = _connect(server, tds_version=tds_version)
+        try:
+            assert connection.tds_version == expected
+        finally:
+            connection.close()

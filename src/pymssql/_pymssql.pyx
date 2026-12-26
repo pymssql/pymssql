@@ -1182,17 +1182,26 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         port (str): The TCP port to use to connect to the server.
         encryption (str): Whether to encrypt the connection; supported for
             Microsoft servers. Possible values are ``'off'`` (disable encryption),
-            ``'request'`` (encrypt the login if the server supports it) and
-            ``'require'`` (encrypt everything, or fail to connect). With
-            ``'request'`` queries and results are **not** encrypted, unless the
-            server requires encryption. ``'default'`` selects the FreeTDS default,
-            which is ``'request'`` for TDS 7.1 and later and ``'off'`` otherwise.
+            ``'request'`` (encrypt the login if the server supports it),
+            ``'require'`` (encrypt everything, or fail to connect) and
+            ``'strict'`` (as ``'require'``, but with TDS 8.0 and a checked
+            certificate). With ``'request'`` queries and results are **not**
+            encrypted, unless the server requires encryption. ``'default'`` selects
+            the FreeTDS default, which is ``'request'`` for TDS 7.1 and later and
+            ``'off'`` otherwise.
             When ``None``, the FreeTDS configuration (e.g. ``freetds.conf``)
             applies. The setting applies to this connection only and does not
             require ``encryption`` in ``freetds.conf``.
             The certificate of the server is **not** checked, even with
-            ``'require'``, unless ``ca file`` is set in ``freetds.conf``; see the
-            :doc:`FAQ </faq>`.
+            ``'require'``, unless ``ca file`` is set in ``freetds.conf``. With
+            ``'strict'`` it is always checked, by default against the CA
+            certificates of the system. It must also match the host name, unless
+            ``check certificate hostname`` is off in ``freetds.conf``. The whole
+            connection is encrypted from its first byte. This needs SQL Server 2022
+            or newer; see the :doc:`FAQ </faq>`.
+            ``tds version = 8.0`` in ``freetds.conf`` turns on strict encryption
+            as well, whatever is given here, even ``'off'``, unless *tds_version*
+            is given, which overrides it.
         read_only (bool): Tell the server that only read-only queries will be
             sent. Supported from SQL Server 2012.
         conn_properties (str | Iterable[str]): SQL queries to send to the server
@@ -1202,6 +1211,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             default) a transaction is started right away.
         tds_version (str): TDS protocol version to use, e.g. ``'7.4'``. When
             ``None`` (the default), the version configured in FreeTDS is used.
+            ``encryption='strict'`` always uses TDS 8.0. Without it ``'8.0'``
+            means ``'7.1'``.
         use_datetime2 (bool): Whether :class:`datetime.datetime` query
             parameters are sent with microseconds, as ``DATETIME2`` accepts,
             instead of milliseconds, as ``DATETIME`` accepts. See
@@ -1260,6 +1271,9 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
 
     .. versionadded:: 2.4.9
         The *packet_size* parameter.
+
+    .. versionchanged:: 2.5.1
+        *encryption* accepts ``'strict'``.
     """
 
     # set the login timeout
