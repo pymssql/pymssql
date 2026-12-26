@@ -32,6 +32,11 @@ General
   change the SQL and could put the text outside the quotes. This also makes
   ``markupsafe.Markup`` and members of ``class E(int, Enum)`` work as parameters.
 
+- The documentation of *encryption* was wrong: ``'request'``, which is also the
+  default, encrypts only the login and not the queries and results, unless the
+  server requires encryption. It now also says that the certificate of the server
+  is not checked unless ``ca file`` is set in ``freetds.conf``.
+
 - Server error messages are ``str``, decoded with the connection charset
   (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
   ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.

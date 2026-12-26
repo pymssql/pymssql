@@ -273,6 +273,26 @@ but the second result set is queued until we call ``crsr.nextset()``. If that re
 
 So, if your stored procedure is going to return multiple result sets you need to make sure that you call ``.nextset()`` enough times to process them all.
 
+Is my connection encrypted?
+===========================
+
+By default only the login is encrypted. Queries and results are sent as plain text,
+unless the server requires encryption. To encrypt everything, pass
+``encryption='require'`` to :func:`pymssql.connect()`. To check a connection, run
+``SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID``,
+which needs the ``VIEW SERVER STATE`` permission.
+
+Even then the certificate of the server is not checked, so an attacker who can
+intercept the connection can pretend to be the server. To have it checked, set
+``ca file`` in ``freetds.conf`` to a PEM file with the certificate of your CA, or to
+``system`` for the CA certificates of the operating system::
+
+    [global]
+        ca file = /path/to/ca.pem
+
+The certificate must then also match the host name of the server. The environment
+variable ``FREETDSCONF`` can be used to give the path of ``freetds.conf``.
+
 Can I use pymssql with threads?
 ===============================
 

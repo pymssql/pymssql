@@ -1182,12 +1182,17 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         port (str): The TCP port to use to connect to the server.
         encryption (str): Whether to encrypt the connection; supported for
             Microsoft servers. Possible values are ``'off'`` (disable encryption),
-            ``'request'`` (encrypt if available) and ``'require'`` (allow only
-            encrypted connections). ``'default'`` selects the FreeTDS default,
+            ``'request'`` (encrypt the login if the server supports it) and
+            ``'require'`` (encrypt everything, or fail to connect). With
+            ``'request'`` queries and results are **not** encrypted, unless the
+            server requires encryption. ``'default'`` selects the FreeTDS default,
             which is ``'request'`` for TDS 7.1 and later and ``'off'`` otherwise.
             When ``None``, the FreeTDS configuration (e.g. ``freetds.conf``)
             applies. The setting applies to this connection only and does not
             require ``encryption`` in ``freetds.conf``.
+            The certificate of the server is **not** checked, even with
+            ``'require'``, unless ``ca file`` is set in ``freetds.conf``; see the
+            :doc:`FAQ </faq>`.
         read_only (bool): Tell the server that only read-only queries will be
             sent. Supported from SQL Server 2012.
         conn_properties (str | Iterable[str]): SQL queries to send to the server
