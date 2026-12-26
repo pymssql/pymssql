@@ -5,21 +5,34 @@ These tests specifically verify that pymssql works correctly with
 free-threaded Python builds (cp314t and later) where the GIL is removed.
 """
 
-import sys
+import queue
 import threading
+import time
 import unittest
 
 import pytest
 
-from .helpers import mssqlconn, pymssqlconn
+from .helpers import free_threaded_build_required, mssqlconn, pymssqlconn
 
 
-def is_free_threaded():
-    """Check if running in free-threaded Python."""
-    return sys.version_info >= (3, 14) and hasattr(sys, '_is_gil_enabled') and not sys._is_gil_enabled()
+def run_threads(target, num_threads, timeout=60):
+    """Run target(thread_id) in num_threads threads and fail if any does not finish.
+
+    The timeout is for all threads together. They are daemon threads, so that a
+    hung one does not keep the test process alive.
+    """
+    threads = [threading.Thread(target=target, args=(i,), daemon=True)
+               for i in range(num_threads)]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout
+    for thread in threads:
+        thread.join(timeout=max(0, deadline - time.monotonic()))
+    hung = [thread.name for thread in threads if thread.is_alive()]
+    assert not hung, f"threads did not finish in {timeout} s: {hung}"
 
 
-@pytest.mark.skipif(not is_free_threaded(), reason="Requires free-threaded Python")
+@free_threaded_build_required
 @pytest.mark.mssql_server_required
 class FreeThreadedTests(unittest.TestCase):
     """Test free-threaded specific behavior."""
@@ -40,16 +53,9 @@ class FreeThreadedTests(unittest.TestCase):
             except Exception as exc:
                 exceptions.append(exc)
 
-        threads = [threading.Thread(target=connect_and_query, args=(i,))
-                   for i in range(num_threads)]
+        run_threads(connect_and_query, num_threads)
 
-        for thread in threads:
-            thread.start()
-
-        for thread in threads:
-            thread.join(timeout=30)
-
-        self.assertEqual(len(exceptions), 0)
+        self.assertEqual(exceptions, [])
         self.assertEqual(len(results), num_threads)
 
     def test_concurrent_bulk_copy(self):
@@ -81,16 +87,9 @@ class FreeThreadedTests(unittest.TestCase):
             except Exception as exc:
                 exceptions.append(exc)
 
-        threads = [threading.Thread(target=bulk_copy_thread, args=(i,))
-                   for i in range(num_threads)]
+        run_threads(bulk_copy_thread, num_threads)
 
-        for thread in threads:
-            thread.start()
-
-        for thread in threads:
-            thread.join(timeout=60)
-
-        self.assertEqual(len(exceptions), 0)
+        self.assertEqual(exceptions, [])
 
     def test_concurrent_queries(self):
         """Test concurrent query execution."""
@@ -110,16 +109,9 @@ class FreeThreadedTests(unittest.TestCase):
             except Exception as exc:
                 exceptions.append(exc)
 
-        threads = [threading.Thread(target=query_thread, args=(i,))
-                   for i in range(num_threads)]
+        run_threads(query_thread, num_threads)
 
-        for thread in threads:
-            thread.start()
-
-        for thread in threads:
-            thread.join(timeout=30)
-
-        self.assertEqual(len(exceptions), 0)
+        self.assertEqual(exceptions, [])
 
     def test_connection_pool_simulation(self):
         """Simulate connection pool usage without GIL."""
@@ -127,31 +119,30 @@ class FreeThreadedTests(unittest.TestCase):
         num_operations = 100
         exceptions = []
 
-        # Create connection pool
+        # A connection must not be used by two threads at the same time, so the pool
+        # lends each one to a single thread.
         connections = [mssqlconn() for _ in range(pool_size)]
+        pool = queue.Queue()
+        for conn in connections:
+            pool.put(conn)
 
         def pool_operation(op_id):
             try:
-                # Simulate getting connection from pool
-                conn = connections[op_id % pool_size]
-                result = conn.execute_scalar('SELECT %d', (op_id,))
+                conn = pool.get()
+                try:
+                    result = conn.execute_scalar('SELECT %d', (op_id,))
+                finally:
+                    pool.put(conn)
                 assert result == op_id
             except Exception as exc:
                 exceptions.append(exc)
 
-        threads = [threading.Thread(target=pool_operation, args=(i,))
-                   for i in range(num_operations)]
-
-        for thread in threads:
-            thread.start()
-
-        for thread in threads:
-            thread.join(timeout=30)
+        run_threads(pool_operation, num_operations)
 
         for conn in connections:
             conn.close()
 
-        self.assertEqual(len(exceptions), 0)
+        self.assertEqual(exceptions, [])
 
     def test_shared_resource_safety(self):
         """Test that shared resources are accessed safely."""
@@ -171,19 +162,12 @@ class FreeThreadedTests(unittest.TestCase):
             except Exception as exc:
                 exceptions.append(exc)
 
-        threads = [threading.Thread(target=connection_lifecycle, args=(i,))
-                   for i in range(num_threads)]
+        run_threads(connection_lifecycle, num_threads)
 
-        for thread in threads:
-            thread.start()
-
-        for thread in threads:
-            thread.join(timeout=30)
-
-        self.assertEqual(len(exceptions), 0)
+        self.assertEqual(exceptions, [])
 
 
-@pytest.mark.skipif(not is_free_threaded(), reason="Requires free-threaded Python")
+@free_threaded_build_required
 @pytest.mark.mssql_server_required
 class FreeThreadedStressTests(unittest.TestCase):
     """Stress tests for free-threaded builds."""
@@ -206,16 +190,9 @@ class FreeThreadedStressTests(unittest.TestCase):
             except Exception as exc:
                 exceptions.append(exc)
 
-        threads = [threading.Thread(target=high_concurrency_op, args=(i,))
-                   for i in range(num_threads)]
+        run_threads(high_concurrency_op, num_threads)
 
-        for thread in threads:
-            thread.start()
-
-        for thread in threads:
-            thread.join(timeout=60)
-
-        self.assertEqual(len(exceptions), 0)
+        self.assertEqual(exceptions, [])
 
 
 @pytest.mark.mssql_server_required
@@ -251,19 +228,6 @@ def test_concurrent_errors_reach_their_own_connection():
         except Exception as exc:
             problems.append((tag, repr(exc)))
 
-    threads = [threading.Thread(target=raise_errors, args=(i,))
-               for i in range(num_threads)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=60)
+    run_threads(raise_errors, num_threads)
 
-    assert not any(thread.is_alive() for thread in threads)
     assert problems == []
-
-
-if __name__ == '__main__':
-    if is_free_threaded():
-        print("Running free-threaded Python tests")
-    else:
-        print("Skipping free-threaded tests (not running in free-threaded Python)")

@@ -1,3 +1,5 @@
+# cython: freethreading_compatible=True
+# Keep the line above first: Cython ignores directives placed after the docstring.
 """Low-level interface to MS SQL Server over FreeTDS DB-Library.
 
 The :mod:`pymssql` DB-API 2.0 module is built on top of this module.

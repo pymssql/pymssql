@@ -1,3 +1,5 @@
+# cython: freethreading_compatible=True
+# Keep the line above first: Cython ignores directives placed after the docstring.
 """DB-SIG compliant module for communicating with MS SQL servers"""
 # pymssql.pyx
 #
