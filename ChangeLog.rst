@@ -8,6 +8,12 @@ Version 2.5.1 - unreleased
 General
 -------
 
+- Add ``server_side_params`` to ``pymssql.connect()`` and ``_mssql.connect()``, and as a
+  property of the connections. With ``server_side_params=True``, ``execute()`` and
+  ``executemany()`` send the parameters separately from the SQL text, through
+  ``sp_executesql``, instead of quoting them. The default is ``False``. Some queries
+  behave differently; see "Server-side parameters" in the examples.
+
 - Support strict encryption (TDS 8.0) of SQL Server 2022 and newer with
   ``encryption='strict'``. The certificate of the server is always checked in this
   mode. The wheels may need ``ca file`` or ``SSL_CERT_FILE`` for this; see the FAQ.

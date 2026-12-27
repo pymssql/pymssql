@@ -343,6 +343,10 @@ class Cursor(Generic[_Row]):
         ``None`` if the previous operation did not insert a row into a table with
         an identity column.
 
+        If :attr:`Connection.server_side_params` is true, it is also ``None`` if
+        the query runs ``RETURN``, or if another query is run before the rows
+        returned by the ``INSERT`` are read.
+
         A pymssql extension to the DB-API 2.0.
         """
         ...
@@ -498,6 +502,9 @@ class Cursor(Generic[_Row]):
         With *params*, placeholders inside string literals, quoted names and
         comments are left alone, so ``LIKE '%summary%'`` works there too.
 
+        The values are quoted and put into the SQL text or, if
+        :attr:`Connection.server_side_params` is true, sent separately from it.
+
         You must call :meth:`Connection.commit` after ``execute()`` or your data
         will not be persisted in the database, unless autocommit is on (see
         :meth:`Connection.autocommit`). This behaviour is required by DB-API; if
@@ -534,6 +541,9 @@ class Cursor(Generic[_Row]):
         string. A batch is sent earlier if adding the next query would make the
         string reach :attr:`_mssql.MSSQLConnection.max_query_size` (by default the
         server's batch limit for the connection's packet size).
+
+        If :attr:`Connection.server_side_params` is true, the size includes the
+        values, and a batch has at most 2097 parameters.
 
         If *operation* is a ``SELECT`` query, all results except the result of the
         last batch are discarded.
@@ -769,7 +779,9 @@ def connect(
             separately from the SQL text, through ``sp_executesql``, so that the
             server never reads them as SQL. When ``False`` (the default), pymssql
             quotes the values and puts them into the SQL text. It needs TDS 7.2 or
-            later. See :attr:`Connection.server_side_params`.
+            later. Some queries behave differently with it; see the
+            :doc:`examples </pymssql_examples>`. It can be changed later with
+            :attr:`Connection.server_side_params`.
 
     Returns:
         Connection: The new connection.

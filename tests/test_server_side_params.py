@@ -258,14 +258,17 @@ def test_mssql_methods(low):
     assert low.execute_scalar("SELECT SUM(v) FROM #t") == 2
 
 
-def test_rows_affected_by_several_statements(low, text_cursor):
+@pytest.mark.parametrize("second, as_parameters, as_text", [
+    ("UPDATE #t SET v = 0 WHERE v = 2", 1, 2),
+    ("SELECT v FROM #t", -1, 2),
+])
+def test_rows_affected_by_several_statements(low, text_cursor, second, as_parameters, as_text):
     """Inside a procedure DB-Library stops only at statements that return rows."""
     text = text_cursor.connection._conn
-    for connection, expected in ((low, 1), (text, 2)):
+    for connection, expected in ((low, as_parameters), (text, as_text)):
         connection.execute_non_query("CREATE TABLE #t (v int)")
         connection.execute_non_query("INSERT INTO #t VALUES (1), (2)")
-        connection.execute_non_query(
-            "UPDATE #t SET v = v + %s; UPDATE #t SET v = 0 WHERE v = 2", (1,))
+        connection.execute_non_query(f"UPDATE #t SET v = v + %s; {second}", (1,))
         assert connection.rows_affected == expected
 
 
@@ -295,6 +298,9 @@ def test_prepared_procedure_is_not_sent_by_mistake(low):
 @pytest.mark.parametrize("query, params, error, number", [
     ("SELECT name FROM sys.objects ORDER BY %s", (1,), pymssql.Error, 1008),
     ("SELECT TOP %s name FROM sys.objects", (1,), pymssql.ProgrammingError, 102),
+    ("SELECT DISTINCT v + %s FROM #u ORDER BY v + %s", (1, 1), pymssql.Error, 145),
+    ("DECLARE @x xml = '<a>5</a>'; SELECT @x.value(%s, 'int')", ("(/a)[1]",),
+     pymssql.Error, 8172),
     ("SELECT 1 / %s", (0,), pymssql.OperationalError, 8134),
     ("INSERT INTO #u VALUES (%s), (%s)", (1, 1), pymssql.IntegrityError, 2627),
 ])
@@ -594,7 +600,8 @@ def _levels(cursor):
 
 
 @pytest.mark.parametrize("batch_size", [
-    pytest.param(1, marks=pytest.mark.slow), 100, 2000])
+    pytest.param(1, marks=pytest.mark.slow), 100,
+    pytest.param(2000, marks=pytest.mark.slow)])
 def test_executemany(many_table, cursor, batch_size):
     """Batches of 2000 rows need too many parameters and are split."""
     rows = [(n, f"row {n}") for n in range(5000)]

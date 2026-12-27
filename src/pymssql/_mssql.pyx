@@ -1044,6 +1044,10 @@ cdef class MSSQLConnection:
         an identity column. Reading it runs ``SELECT SCOPE_IDENTITY()``, which
         discards any pending results.
 
+        After an ``INSERT`` with :attr:`server_side_params` the server has already
+        sent the value with the results, so reading it runs no query. It still
+        discards any pending results.
+
         Example:
             >>> conn.execute_non_query("INSERT INTO persons (name) VALUES ('John')")
             >>> print(f"Last inserted row has ID = {conn.identity}")

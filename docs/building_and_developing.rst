@@ -205,6 +205,11 @@ To run the tests in parallel, one database per worker::
 
   pytest -n auto
 
+To run the tests with ``server_side_params=True``, set an environment variable. Run them
+without it as well::
+
+  PYMSSQL_TEST_SERVER_SIDE_PARAMS=1 pytest
+
 To run with a different ``tests.cfg`` section::
 
   py.test --pymssql-section=<secname>
