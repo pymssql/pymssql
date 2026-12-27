@@ -239,6 +239,17 @@ cdef extern from "sqlfront.h":
     #     SUCCEED always
     RETCODE dbcancel(DBPROCESS *) nogil
 
+    # Discard the unread rows of the current result set, but not later result sets.
+    #
+    #   Parameters:
+    #     dbproc    contains all information needed by db-lib to manage
+    #               communications with the server.
+    #
+    #   Returns:
+    #     SUCCEED   normal
+    #     FAIL      on error
+    RETCODE dbcanquery(DBPROCESS *) nogil
+
     # Close a connection to the server and free associated resources.
     #
     #   Parameters:

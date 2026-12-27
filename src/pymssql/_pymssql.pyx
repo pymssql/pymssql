@@ -309,6 +309,28 @@ cdef class Connection:
                 raise ValueError("The 'arraysize' attribute must be >= 0.")
             self._arraysize = val
 
+    property server_side_params:
+        """bool: Whether query parameters are sent separately from the SQL text.
+
+        It is the *server_side_params* argument of :func:`connect` and applies to
+        all cursors of the connection, for the queries sent after it is set.
+        Read/write.
+
+        Raises:
+            InterfaceError: The connection is closed, or it is set to true and the
+                connection uses a TDS version below 7.2.
+
+        .. versionadded:: 2.5.1
+        """
+        def __get__(self):
+            return self._conn.server_side_params
+
+        def __set__(self, value):
+            try:
+                self._conn.server_side_params = value
+            except _mssql.MSSQLDriverException, e:
+                raise InterfaceError(e.args[0])
+
     def __init__(self, conn, as_dict, autocommit, arraysize=1):
         self.conn = conn
         self._autocommit = autocommit
@@ -1137,7 +1159,7 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         host='', appname=None, port='1433', encryption=None, read_only=False,
         conn_properties=None, autocommit=False, tds_version=None,
         use_datetime2=False,
-        arraysize=1, packet_size=None):
+        arraysize=1, packet_size=None, server_side_params=False):
     r"""Open a connection to the database.
 
     In most cases you will want to pass keyword arguments rather than positional
@@ -1229,6 +1251,11 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         arraysize (int): The number of rows that
             :meth:`Cursor.fetchmany` fetches at a time by default. See
             :attr:`Connection.arraysize`.
+        server_side_params (bool): Whether the parameters of a query are sent
+            separately from the SQL text, through ``sp_executesql``, so that the
+            server never reads them as SQL. When ``False`` (the default), pymssql
+            quotes the values and puts them into the SQL text. It needs TDS 7.2 or
+            later. See :attr:`Connection.server_side_params`.
 
     Returns:
         Connection: The new connection.
@@ -1237,7 +1264,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         OperationalError: The server reported an error while connecting, or the
             first transaction could not be started.
         InterfaceError: The driver failed, e.g. DB-Library could not set up the
-            login, or the connection failed and the server gave no error message.
+            login, the connection failed and the server gave no error message, or
+            *server_side_params* is true and the TDS version is below 7.2.
         ValueError: *encryption* is not one of the supported values, or
             *packet_size* is out of range.
 
@@ -1274,6 +1302,9 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
 
     .. versionchanged:: 2.5.1
         *encryption* accepts ``'strict'``.
+
+    .. versionadded:: 2.5.1
+        The *server_side_params* parameter.
     """
 
     # set the login timeout
@@ -1301,7 +1332,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
                               read_only=read_only,
                               use_datetime2=use_datetime2,
                               conn_properties=conn_properties,
-                              packet_size=packet_size)
+                              packet_size=packet_size,
+                              server_side_params=server_side_params)
 
     except _mssql.MSSQLDatabaseException, e:
         raise _database_error(OperationalError, e, e.args)

@@ -146,6 +146,19 @@ class Connection(Generic[_Row]):
     Raises:
         ValueError: The new value is less than 0.
     """
+    server_side_params: bool
+    """bool: Whether query parameters are sent separately from the SQL text.
+
+    It is the *server_side_params* argument of :func:`connect` and applies to
+    all cursors of the connection, for the queries sent after it is set.
+    Read/write.
+
+    Raises:
+        InterfaceError: The connection is closed, or it is set to true and the
+            connection uses a TDS version below 7.2.
+
+    .. versionadded:: 2.5.1
+    """
     def __init__(
         self,
         conn: _mssql.MSSQLConnection,
@@ -659,6 +672,7 @@ def connect(
     use_datetime2: bool = ...,
     arraysize: int = ...,
     packet_size: int | None = ...,
+    server_side_params: bool = ...,
 ) -> Connection[TupleRow]:
     r"""Open a connection to the database.
 
@@ -751,6 +765,11 @@ def connect(
         arraysize (int): The number of rows that
             :meth:`Cursor.fetchmany` fetches at a time by default. See
             :attr:`Connection.arraysize`.
+        server_side_params (bool): Whether the parameters of a query are sent
+            separately from the SQL text, through ``sp_executesql``, so that the
+            server never reads them as SQL. When ``False`` (the default), pymssql
+            quotes the values and puts them into the SQL text. It needs TDS 7.2 or
+            later. See :attr:`Connection.server_side_params`.
 
     Returns:
         Connection: The new connection.
@@ -759,7 +778,8 @@ def connect(
         OperationalError: The server reported an error while connecting, or the
             first transaction could not be started.
         InterfaceError: The driver failed, e.g. DB-Library could not set up the
-            login, or the connection failed and the server gave no error message.
+            login, the connection failed and the server gave no error message, or
+            *server_side_params* is true and the TDS version is below 7.2.
         ValueError: *encryption* is not one of the supported values, or
             *packet_size* is out of range.
 
@@ -796,6 +816,9 @@ def connect(
 
     .. versionchanged:: 2.5.1
         *encryption* accepts ``'strict'``.
+
+    .. versionadded:: 2.5.1
+        The *server_side_params* parameter.
     """
     ...
 
@@ -820,6 +843,7 @@ def connect(
     use_datetime2: bool = ...,
     arraysize: int = ...,
     packet_size: int | None = ...,
+    server_side_params: bool = ...,
 ) -> Connection[DictRow]: ...
 @overload
 def connect(
@@ -843,6 +867,7 @@ def connect(
     use_datetime2: bool = ...,
     arraysize: int = ...,
     packet_size: int | None = ...,
+    server_side_params: bool = ...,
 ) -> Connection[DictRow]: ...
 
 def get_max_connections() -> int:

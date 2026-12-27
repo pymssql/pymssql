@@ -56,6 +56,15 @@ cdef bytes _BATCH_SEPARATOR = b"\n;"
 # The NVARCHAR type of the TDS protocol; sybdb.h does not define it.
 cdef enum: TDS_NVARCHAR = 231
 
+# SQL Server accepts 2100 parameters per call. sp_executesql uses two of them, for the
+# statement and the declarations.
+cdef enum: MAX_QUERY_PARAMS = 2098
+
+# Added to a query with an INSERT to get the id. The newline ends a "--" comment.
+# Without SET NOCOUNT ON the row count of the query would be that of the last SET. Both
+# SET NOCOUNT ON and @__id end with the call.
+cdef bytes _CAPTURE_IDENTITY = b"\n;SET NOCOUNT ON;SET @__id=SCOPE_IDENTITY()"
+
 # The type code of UNIQUEIDENTIFIER, not in sybdb.h.
 cdef enum: SYBUNIQUE = 36
 
@@ -960,6 +969,11 @@ cdef class MSSQLConnection:
             so a larger packet size allows larger queries; see
             :attr:`max_query_size`. When ``None`` (the default), the
             size configured in FreeTDS is used, or 4096.
+        server_side_params (bool): Whether the parameters of a query are sent
+            separately from the SQL text, through ``sp_executesql``, so that the
+            server never reads them as SQL. When ``False`` (the default), pymssql
+            quotes the values and puts them into the SQL text. It needs TDS 7.2 or
+            later. See :attr:`MSSQLConnection.server_side_params`.
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
@@ -969,7 +983,8 @@ cdef class MSSQLConnection:
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
             login or the connection properties, or the connection failed and the
-            server gave no error message.
+            server gave no error message, or *server_side_params* is
+            true and the TDS version is below 7.2.
 
     .. versionadded:: 2.1.1
         The *conn_properties* parameter.
@@ -997,6 +1012,9 @@ cdef class MSSQLConnection:
 
     .. versionchanged:: 2.5.1
         *encryption* accepts ``'strict'``.
+
+    .. versionadded:: 2.5.1
+        The *server_side_params* parameter.
     """
 
     property charset:
@@ -1031,7 +1049,16 @@ cdef class MSSQLConnection:
         """
 
         def __get__(self):
-            return self.execute_scalar('SELECT SCOPE_IDENTITY()')
+            assert_connected(self)
+            if not self._identity_by_rpc:
+                return self.execute_scalar('SELECT SCOPE_IDENTITY()')
+            # The server sends the id after all results. nextresult() returns None
+            # also when it never comes, e.g. after an error that ended the call.
+            while self._identity_pending and self._identity_request == self.request_count:
+                if self.nextresult() is None:
+                    break
+            self.save_identity()
+            return self._identity
 
     property query_timeout:
         """int: Query timeout in seconds.
@@ -1090,6 +1117,34 @@ cdef class MSSQLConnection:
 
             # if all is fine then set our attribute
             self._query_timeout = val
+
+    property server_side_params:
+        """bool: Whether query parameters are sent separately from the SQL text.
+
+        If true, queries with parameters run through ``sp_executesql``. If false,
+        pymssql quotes the values and puts them into the SQL text. It applies to
+        the queries sent after it is set. Read/write.
+
+        Raises:
+            MSSQLDriverException: It is set to true on a connection that is closed or
+                uses a TDS version below 7.2.
+
+        .. versionadded:: 2.5.1
+        """
+
+        def __get__(self):
+            return self._server_side_params
+
+        def __set__(self, value):
+            if value:
+                assert_connected(self)
+                # Long strings need nvarchar(max), which came with TDS 7.2.
+                if 0 < self.dbtds_version < 10:
+                    raise MSSQLDriverException(
+                        "server_side_params needs TDS 7.2 or later, but the "
+                        f"connection uses TDS {self.tds_version}")
+            self._server_side_params = bool(value)
+            log("_mssql.MSSQLConnection.server_side_params was set")
 
     property max_query_size:
         """int: The maximum size in bytes of a batch sent by :meth:`executemany`.
@@ -1210,7 +1265,8 @@ cdef class MSSQLConnection:
                         charset='UTF-8', database='', appname=None, port='1433',
                         tds_version=None, encryption=None, read_only=False,
                         use_datetime2=False,
-                        conn_properties=None, packet_size=None):
+                        conn_properties=None, packet_size=None,
+                        server_side_params=False):
         log("_mssql.MSSQLConnection.__init__()")
 
         cdef LOGINREC *login
@@ -1411,6 +1467,13 @@ cdef class MSSQLConnection:
 
         db_cancel(self)
         clr_err(self)
+
+        if server_side_params:
+            try:
+                self.server_side_params = True
+            except MSSQLDriverException:
+                self.close()
+                raise
 
         if database:
             self.select_db(database)
@@ -1913,8 +1976,15 @@ cdef class MSSQLConnection:
         self.format_and_run_query(query_string, params)
 
         with nogil:
-            dbresults(self.dbproc)
+            rtc = dbresults(self.dbproc)
             self._rows_affected = dbcount(self.dbproc)
+            if self._sent_by_rpc:
+                # The server sends output parameters after all results, so do not
+                # cancel them.
+                while rtc == SUCCEED:
+                    dbcanquery(self.dbproc)
+                    rtc = dbresults(self.dbproc)
+        self.save_identity()
 
         rtc = db_cancel(self)
         check_and_raise(rtc, self)
@@ -2080,6 +2150,10 @@ cdef class MSSQLConnection:
         This is a helper function, which does most of the work needed by any
         execute_*() function. It returns NULL on error, None on success.
         If encoded is true query_string is already in the client character set.
+
+        With server_side_params a query with a placeholder is sent by
+        run_with_params(). That depends on the query only, never on the values, as it
+        decides e.g. how long a temporary table lives.
         """
         cdef RETCODE rtc
 
@@ -2096,12 +2170,24 @@ cdef class MSSQLConnection:
             if not encoded:
                 query_string = self.input_to_client(query_string)
 
+            self._sent_by_rpc = False
             if params is not NoParams:
-                query_string = self.format_sql_command(query_string, params)
+                if self._server_side_params:
+                    query_string, declarations, values, used = _bind_params(
+                        query_string, params, self.use_datetime2, self.charset, 1)
+                    if used > 0:
+                        self.run_with_params(query_string, declarations, values)
+                        return
+                    log("_mssql.MSSQLConnection.format_and_run_query() no placeholder, sending a batch")
+                else:
+                    query_string = self.format_sql_command(query_string, params)
 
             # For Python 3, we need to convert unicode to byte strings
             query_string_bytes = ensure_bytes(query_string, self.charset)
             query_string_cstr = query_string_bytes
+
+            if self._identity_by_rpc and _may_insert(query_string_bytes, self.charset):
+                self._identity_by_rpc = False
 
             log(query_string_cstr)
             if self.debug_queries:
@@ -2117,6 +2203,91 @@ cdef class MSSQLConnection:
             check_cancel_and_raise(rtc, self)
         finally:
             log("_mssql.MSSQLConnection.format_and_run_query() END")
+
+    cdef run_with_params(self, bytes statement, list declarations, list values):
+        """
+        Send a statement and its parameters through sp_executesql. The arguments are
+        those returned by _bind_params().
+
+        The caller must have called cancel(): the server rejects a call while results
+        are pending.
+        """
+        cdef RETCODE rtc
+        cdef bytes data
+        cdef int wire_type
+        cdef Py_ssize_t length
+        cdef int limit = MAX_QUERY_PARAMS
+        log("_mssql.MSSQLConnection.run_with_params() BEGIN")
+
+        # SCOPE_IDENTITY() is NULL or outdated after the call, so get the id in an
+        # output parameter. Text added after an open literal or comment would become
+        # part of it; the server rejects such a query anyway.
+        cdef bint capture = (_may_insert(statement, self.charset)
+                             and not _ends_in_open_text(statement, self.charset))
+        if capture:
+            limit -= 1
+            statement += _CAPTURE_IDENTITY
+            declarations = declarations + [b'@__id numeric(38,0) output']
+
+        if len(values) > limit:
+            raise MSSQLDriverException(
+                f"The query has {len(values)} parameters, but SQL Server accepts "
+                f"at most {limit}")
+
+        # DB-Library stores pointers to the data, so this list must live until
+        # dbrpcsend() returns.
+        cdef list arguments = [_statement_argument(statement)]
+        if declarations:
+            arguments.append(_statement_argument(b', '.join(declarations)))
+            arguments += values
+
+        if PYMSSQL_DEBUG == 1:
+            print(f"_mssql.MSSQLConnection.run_with_params(): {len(statement)} bytes, "
+                  f"{len(values)} parameters", file=sys.stderr)
+        if self.debug_queries:
+            sys.stderr.write("#%s#\n" % _describe_call(
+                statement, declarations, values, self.charset))
+
+        # A procedure prepared before must not send this call.
+        self.prepared_call = NULL
+        try:
+            dbrpcinit(self.dbproc, "", DBRPCRESET)
+            rtc = dbrpcinit(self.dbproc, "sp_executesql", 0)
+            check_cancel_and_raise(rtc, self)
+
+            for wire_type, data in arguments:
+                length = len(data)
+                if length > MAX_INT:
+                    raise MSSQLDriverException("A query parameter is larger than 2 GB")
+                if wire_type in (SYBINT4, SYBFLT8):
+                    length = -1
+                rtc = dbrpcparam(self.dbproc, "", 0, wire_type, -1, <DBINT>length,
+                                 <BYTE *><char *>data)
+                check_cancel_and_raise(rtc, self)
+            if capture:
+                # As text, because FreeTDS sends the scale of a NULL decimal as 0.
+                rtc = dbrpcparam(self.dbproc, "", DBRPCRETURN, SYBVARCHAR, -1, 0, NULL)
+                check_cancel_and_raise(rtc, self)
+
+            self.request_count += 1
+            if capture:
+                self._identity = None
+                self._identity_by_rpc = True
+                self._identity_pending = True
+                self._identity_request = self.request_count
+            self._sent_by_rpc = True
+            with nogil:
+                rtc = dbrpcsend(self.dbproc)
+            check_cancel_and_raise(rtc, self)
+
+            rtc = db_sqlok(self.dbproc)
+            check_cancel_and_raise(rtc, self)
+        finally:
+            # DB-Library keeps a call that was not sent, and its pointers. On a dead
+            # connection, e.g. after a timeout, this would only add another error.
+            if self.dbproc != NULL and self._connected:
+                dbrpcinit(self.dbproc, "", DBRPCRESET)
+            log("_mssql.MSSQLConnection.run_with_params() END")
 
     cdef format_sql_command(self, format, params=NoParams):
         log("_mssql.MSSQLConnection.format_sql_command()")
@@ -2235,6 +2406,24 @@ cdef class MSSQLConnection:
         clr_err(self)
         return MSSQLRowIterator(self, row_format)
 
+    cdef save_identity(self):
+        """
+        Store the id that a call of run_with_params() returned. The results of that
+        call have ended, or another request has replaced them.
+        """
+        cdef BYTE *data
+        if not self._identity_pending:
+            return
+        self._identity_pending = False
+        if self._identity_request == self.request_count and dbnumrets(self.dbproc) > 0:
+            data = dbretdata(self.dbproc, 1)
+            if data != NULL:
+                self._identity = _text_to_decimal(
+                    (<char *>data)[:dbretlen(self.dbproc, 1)].decode('ascii', 'replace'))
+        if PYMSSQL_DEBUG == 1:
+            print(f"_mssql.MSSQLConnection.save_identity(): captured="
+                  f"{self._identity is not None}", file=sys.stderr)
+
     cdef get_result(self):
         cdef int coltype
 
@@ -2260,6 +2449,7 @@ cdef class MSSQLConnection:
 
             if self.last_dbresults == NO_MORE_RESULTS:
                 self.num_columns = 0
+                self.save_identity()
                 log("_mssql.MSSQLConnection.get_result(): NO_MORE_RESULTS, return None")
                 return None
 
@@ -2415,6 +2605,9 @@ cdef class MSSQLConnection:
         cdef char *table_name_cstr
 
         log("_mssql.MSSQLBCPContext.bcp_init()")
+
+        # A bulk copy sets SCOPE_IDENTITY().
+        self._identity_by_rpc = False
 
         table_name_bytes = ensure_bytes(self.input_to_client(table_name), self.charset)
         table_name_cstr = table_name_bytes
@@ -3307,6 +3500,12 @@ _re_pos_param = re.compile(_POS_PARAM.encode('ascii'), re.DOTALL)
 _re_name_param = re.compile(_NAME_PARAM.encode('ascii'), re.DOTALL)
 _re_pos_param_str = re.compile(_POS_PARAM, re.DOTALL)
 _re_name_param_str = re.compile(_NAME_PARAM, re.DOTALL)
+# Group 1 is a keyword of a statement that can insert rows. INNER MERGE JOIN,
+# OPTION (MERGE JOIN) and OPTION (MERGE UNION) are hints.
+_re_insert = re.compile(
+    _PROTECTED_SQL
+    + r'|(?<![\w@#$])(INSERT|MERGE(?!\s+(?:JOIN|UNION)\b))(?![\w@#$])',
+    re.DOTALL | re.IGNORECASE)
 _re_pos_placeholder = re.compile(br'%[sd]')
 _re_name_placeholder = re.compile(br'%\(([^\)]+)\)[sd]')
 # Group 1 is the start of a comment, None for the end.
@@ -3354,6 +3553,20 @@ cdef bint _ends_in_open_text(query, charset):
         pos = match.end()
         if match.group() == '/*':
             pos = _comment_end(query, pos, _re_comment_mark_str)
+
+cdef bint _may_insert(bytes query, charset):
+    """Return True if INSERT or MERGE occurs in a query outside protected text."""
+    cdef Py_ssize_t pos = 0
+    cdef str text = query.decode(charset, 'surrogateescape')
+    while True:
+        match = _re_insert.search(text, pos)
+        if match is None:
+            return False
+        if match.group(1) is not None:
+            return True
+        pos = match.end()
+        if match.group() == '/*':
+            pos = _comment_end(text, pos, _re_comment_mark_str)
 
 cdef bytes _format_bytes(toformat, charset):
     """Return a query with placeholders as bytes in the client character set."""
@@ -3580,6 +3793,26 @@ cdef tuple _bind_value(value, use_datetime2, charset):
         print(f"_mssql._bind_value(): wire type {result[1]}, {len(result[2])} bytes",
               file=sys.stderr)
     return result
+
+cdef tuple _statement_argument(bytes text):
+    """
+    Return the DB-Library type and data of an argument of sp_executesql that is SQL
+    text. It must be Unicode: FreeTDS sends a VARCHAR above 4000 bytes as it is.
+    """
+    return _nvarchar_type(len(text)), text
+
+cdef str _describe_call(bytes statement, list declarations, list values, charset):
+    """Return the text that debug_queries prints for a call of sp_executesql."""
+    cdef list lines = [statement.decode(charset, 'replace')]
+    for declaration, (wire_type, data) in zip(declarations, values):
+        if wire_type == SYBINT4:
+            data = struct.unpack('=i', data)[0]
+        elif wire_type == SYBFLT8:
+            data = struct.unpack('=d', data)[0]
+        elif wire_type not in (SYBVARBINARY, SYBIMAGE):
+            data = data.decode(charset, 'replace')
+        lines.append(f"{declaration.decode('ascii')} = {data!r}")
+    return '\n'.join(lines)
 
 cdef tuple _bind_params(toformat, params, use_datetime2, charset, int first):
     """
