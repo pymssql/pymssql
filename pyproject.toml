@@ -71,7 +71,8 @@ test-command = "pytest -n auto --durations=15 {project}/tests"
 container-engine = { name = "docker", create-args = ["--network", "host"] }
 
 [tool.cibuildwheel.linux]
-environment = { PYMSSQL_FREETDS = "./deps", LD_LIBRARY_PATH = "./deps/lib", CFLAGS = "-Wno-incompatible-pointer-types" }
+# CFLAGS replaces the default compiler flags of Python, so it has to include -O2.
+environment = { PYMSSQL_FREETDS = "./deps", LD_LIBRARY_PATH = "./deps/lib", CFLAGS = "-O2 -Wno-incompatible-pointer-types" }
 before-all = [
             "yum install -y openssl-devel krb5-devel glibc-gconv-extra",
             "python3 ./dev/build.py --prefix=./deps --enable-krb5 --static-freetds"
