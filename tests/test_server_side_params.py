@@ -560,3 +560,121 @@ def test_lastrowid_closed_connection(identity_table, low):
     low.close()
     with pytest.raises(_mssql.MSSQLDriverException):
         low.identity
+
+
+# --- executemany ----------------------------------------------------------------------
+
+@pytest.fixture
+def many_table(cursor):
+    cursor.execute("CREATE TABLE #m (id int IDENTITY, a int, b nvarchar(200), level int)")
+
+
+MANY = "INSERT INTO #m (a, b, level) SELECT %s, %s, @@NESTLEVEL"
+
+
+def _many_rows(cursor):
+    cursor.execute("SELECT a, b FROM #m ORDER BY id")
+    return cursor.fetchall()
+
+
+def _levels(cursor):
+    cursor.execute("SELECT DISTINCT level FROM #m")
+    return [level for level, in cursor.fetchall()]
+
+
+@pytest.mark.parametrize("batch_size", [
+    pytest.param(1, marks=pytest.mark.slow), 100, 2000])
+def test_executemany(many_table, cursor, batch_size):
+    """Batches of 2000 rows need too many parameters and are split."""
+    rows = [(n, f"row {n}") for n in range(5000)]
+    cursor.executemany(MANY, rows, batch_size=batch_size)
+    assert _many_rows(cursor) == rows
+    assert 0 not in _levels(cursor)
+    assert cursor.lastrowid == 5000
+
+
+@pytest.mark.parametrize("batch_size", [2, 3, 10])
+@pytest.mark.parametrize("end", ["", ";", " -- comment"])
+def test_executemany_values(many_table, cursor, batch_size, end):
+    rows = [(1, "it's"), (2, "a\nINSERT INTO #m (a) VALUES (9) --"), (None, "'; SELECT 1 --"),
+            (3, None), (4, ""), (5, "a\0b"), (None, None)]
+    cursor.executemany(MANY + end, rows, batch_size=batch_size)
+    assert _many_rows(cursor) == rows
+
+
+def test_executemany_with_dicts(many_table, cursor):
+    query = "INSERT INTO #m (a, b, level) SELECT %(a)s, %(b)s, @@NESTLEVEL + %(a)s - %(a)s"
+    cursor.executemany(query, [{"a": n, "b": str(n)} for n in range(5)], batch_size=2)
+    assert _many_rows(cursor) == [(n, str(n)) for n in range(5)]
+    assert 0 not in _levels(cursor)
+
+
+@pytest.mark.parametrize("batch_size", [1, 10])
+def test_executemany_with_an_unterminated_query(many_table, cursor, batch_size):
+    with pytest.raises((pymssql.Error, _mssql.MSSQLDatabaseException)) as excinfo:
+        cursor.executemany("SELECT %s, 'open", [(1,), ("; INSERT INTO #m (a) VALUES (1) --",)],
+                           batch_size=batch_size)
+    assert excinfo.value.number == 105
+    assert _many_rows(cursor) == []
+
+
+def test_executemany_without_placeholders_is_a_batch(cursor):
+    """In a procedure call the setting would end with the call."""
+    cursor.executemany("SET LOCK_TIMEOUT 1234 -- %(a)s", [{}, {}, {}], batch_size=2)
+    assert scalar(cursor, "SELECT @@LOCK_TIMEOUT") == 1234
+
+
+def test_executemany_without_rows(many_table, cursor):
+    cursor.executemany(MANY, [], batch_size=10)
+    assert _many_rows(cursor) == []
+
+
+def test_executemany_splits_batches_by_size(many_table, low, cursor, capsys):
+    low.max_query_size = 3000
+    low.debug_queries = True
+    rows = [(n, "x" * 200) for n in range(50)]
+    cursor.executemany(MANY, rows, batch_size=1000)
+    low.debug_queries = False
+    assert _many_rows(cursor) == rows
+    calls = capsys.readouterr().err.count("@__p1 int = ")
+    assert 5 <= calls <= 10
+
+
+def test_executemany_sends_a_row_above_the_size_alone(many_table, low, cursor):
+    low.max_query_size = 50
+    rows = [(n, "x" * 200) for n in range(3)]
+    cursor.executemany(MANY, rows, batch_size=1000)
+    assert _many_rows(cursor) == rows
+
+
+def test_executemany_error_in_the_last_batch(cursor):
+    cursor.execute("CREATE TABLE #u (v int PRIMARY KEY)")
+    with pytest.raises(_mssql.MSSQLDatabaseException) as excinfo:
+        cursor.executemany("INSERT INTO #u VALUES (%s)",
+                           [(1,), (2,), (3,), (4,), (1,)], batch_size=2)
+    assert excinfo.value.number == 2627
+    assert scalar(cursor, "SELECT COUNT(*) FROM #u WHERE v > %s", (0,)) == 4
+
+
+def test_executemany_error_in_the_first_batch_stops(cursor):
+    cursor.execute("CREATE TABLE #u (v int PRIMARY KEY)")
+    with pytest.raises(_mssql.MSSQLDatabaseException):
+        cursor.executemany("INSERT INTO #u VALUES (%s)",
+                           [(1,), (1,), (3,), (4,)], batch_size=2)
+    assert scalar(cursor, "SELECT COUNT(*) FROM #u WHERE v > %s", (1,)) == 0
+
+
+def test_executemany_results_of_the_last_batch(cursor):
+    cursor.executemany("SELECT %s", [(n,) for n in range(5)], batch_size=2)
+    assert cursor.fetchall() == [(4,)]
+    assert cursor.nextset() is None
+
+
+@pytest.mark.parametrize("rows", [
+    [(tuple(range(2099)),)],
+    [((1,),), (tuple(range(2099)),)],
+])
+def test_executemany_with_too_many_parameters_in_a_row(cursor, rows):
+    with pytest.raises(_mssql.MSSQLDriverException, match="2099"):
+        cursor.executemany("SELECT 1 WHERE 1 IN %s", rows, batch_size=10)
+    assert scalar(cursor, "SELECT %s", (1,)) == 1

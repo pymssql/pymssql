@@ -2324,6 +2324,10 @@ cdef class MSSQLConnection:
             log("_mssql.MSSQLConnection.executemany() unterminated query, not batched")
             batch_size = 1
 
+        if self._server_side_params:
+            self._executemany_params(query_string, seq_of_parameters, batch_size)
+            return
+
         sqls_size, sqls = 0, []
         for n, params in enumerate(seq_of_parameters, start=1):
             sql = self.format_sql_command(query_string, params)
@@ -2352,6 +2356,59 @@ cdef class MSSQLConnection:
             query_string_bytes = _BATCH_SEPARATOR.join(sqls)
             self.format_and_run_query(query_string_bytes, NoParams, True)
             self.get_result()
+
+    cdef _executemany_params(self, query_string, seq_of_parameters, batch_size):
+        """
+        Run executemany() with server-side parameters. DB-Library sends one call per
+        request, so the statements of a batch are joined into one call, in which the
+        parameters are numbered consecutively.
+        """
+        cdef list statements = []
+        cdef list declarations = []
+        cdef list values = []
+        cdef Py_ssize_t size = 0        # of the statements and the values
+        cdef Py_ssize_t replaced = 0    # placeholders in the batch
+
+        def bind(params):
+            statement, row_declarations, row_values, used = _bind_params(
+                query_string, params, self.use_datetime2, self.charset, len(values) + 1)
+            row_size = (len(statement) + len(_BATCH_SEPARATOR)
+                        + sum([len(data) for _, data in row_values]))
+            return statement, row_declarations, row_values, used, row_size
+
+        def send():
+            statement = _BATCH_SEPARATOR.join(statements)
+            if PYMSSQL_DEBUG == 1:
+                print(f"_mssql.MSSQLConnection._executemany_params(): {len(statements)} rows, "
+                      f"{len(values)} parameters, {len(statement)} bytes of SQL",
+                      file=sys.stderr)
+            if replaced > 0:
+                # Also resets last_dbresults, without which get_result() would not
+                # read the results of this batch.
+                self.cancel()
+                self.run_with_params(statement, declarations, values)
+            else:
+                self.format_and_run_query(statement, NoParams, True)
+            self.get_result()
+
+        for params in seq_of_parameters:
+            row = bind(params)
+            # One parameter less than the limit, for the id of an INSERT. A single row
+            # above a limit is sent alone: run_with_params() or the server rejects it.
+            if statements and (len(statements) >= batch_size
+                               or len(values) + len(row[2]) > MAX_QUERY_PARAMS - 1
+                               or size + row[4] >= self._max_query_size):
+                send()
+                statements, declarations, values, size, replaced = [], [], [], 0, 0
+                row = bind(params)  # numbered from 1
+            statements.append(row[0])
+            declarations += row[1]
+            values += row[2]
+            replaced += row[3]
+            size += row[4]
+
+        if statements:
+            send()
 
     def execute_many(self, query_string, seq_of_parameters, batch_size):
         """Alias of :meth:`executemany`, named like the other ``execute_*`` methods.
