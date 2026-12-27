@@ -5,28 +5,32 @@ Recent Changes
 Version 2.5.0 - 2026-12-26 - Mikhail Terekhov
 =============================================
 
-General
--------
+This release fixes SQL injection problems, and cases where ``bulk_copy()`` stored
+wrong data without an error. Some fixes change behaviour: read "Breaking changes" at
+the end of this section before you upgrade.
 
-- Security: a negative number substituted right after a minus sign, as in
+Security
+--------
+
+- A negative number substituted right after a minus sign, as in
   ``stock-%s`` with ``-1``, no longer starts an SQL comment. The query used to get
   ``stock--1``, which dropped the rest of the line, for example a ``WHERE`` clause.
   With a string parameter later on the same line this allowed SQL injection. The
   query now gets ``stock- -1``. Queries with a space after the minus sign were not
   affected. Reported by Zackary Loevseth.
 
-- Security: ``executemany()`` with a query that ends in a ``--`` comment, as in
+- ``executemany()`` with a query that ends in a ``--`` comment, as in
   ``INSERT INTO t VALUES (%s) -- audit``, no longer puts the next query of a batch
   into that comment. Rows were lost without an error, and a string parameter with a
   newline allowed SQL injection. The queries of a batch are now joined with a newline
   and ``;``. Only calls with *batch_size* or ``arraysize`` above 1 were affected.
 
-- Security: ``executemany()`` no longer batches a query with an unterminated string
+- ``executemany()`` no longer batches a query with an unterminated string
   literal, quoted name or ``/*`` comment, so the server always rejects it. In a batch
   the next query could end the open text, and its string parameters could then be
   executed. Only calls with *batch_size* or ``arraysize`` above 1 were affected.
 
-- Security: a query parameter whose type is a subclass of ``str``, ``bytes``,
+- A query parameter whose type is a subclass of ``str``, ``bytes``,
   ``int``, ``float`` or ``decimal.Decimal`` is quoted by its value. Methods
   overridden by the subclass, such as ``replace()`` or ``__str__()``, used to
   change the SQL and could put the text outside the quotes. This also makes
@@ -37,98 +41,17 @@ General
   server requires encryption. It now also says that the certificate of the server
   is not checked unless ``ca file`` is set in ``freetds.conf``.
 
-- Server error messages are ``str``, decoded with the connection charset
-  (#289). This applies to ``args`` of ``pymssql`` exceptions and to ``args``,
-  ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.
-  ``MSSQLDatabaseException.message`` no longer shows the text as ``b'...'``.
-  ``srvname`` and ``procname`` keep their values: they used to point into
-  buffers of the connection, which later messages overwrite and ``close()``
-  frees.
+New features
+------------
 
-  Compatibility note: these values used to be ``bytes``. Remove any
-  ``.decode()`` calls on them.
+- ``bulk_copy()`` accepts ``datetime.date`` for DATE columns across the
+  full year range (1 to 9999). ``callproc()`` also accepts ``datetime.date``.
+  Thanks to Alex Glass.
 
-- The user name and password are encoded in the client character set given to
-  FreeTDS. A password with a character such as ``§`` failed to log in when that
-  was not UTF-8 (#626).
-
-- An empty ``charset`` means ``UTF-8``. Every query used to fail on such a
-  connection.
-
-- A ``charset`` name of 100 bytes or more raises ``ValueError``. It used to be
-  copied without its terminating NUL, and FreeTDS read past the end of the
-  buffer.
-
-- A connect that raises before reaching the server frees its login record. An
-  unknown ``charset`` or ``tds_version``, or a user name or password the
-  charset cannot encode, used to leak it.
-
-- ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
-  the tests.
-
-- Document how date and time query parameters are sent and converted (#889).
-
-  Compatibility note: since 2.4.8 the UTC offset of ``zoneinfo`` zones is sent,
-  so using such a datetime with a DATETIME or SMALLDATETIME column fails with
-  error 241 or 295. The offset used to be lost for some zones, and the query
-  worked. Convert the value to the time zone of the column and remove its
-  ``tzinfo``.
-
-- ``Connection.commit()`` starts a new transaction when it fails because the
-  server has already rolled the transaction back. The call still raises
-  ``OperationalError``, but later commits work. They used to fail until
-  ``rollback()`` was called (#747).
-
-- Add ``_mssql.MSSQLConnection.execute_many()``, an alias of ``executemany()``
-  named like the other ``execute_*`` methods (#904).
-
-- ``Connection.autocommit(True)`` no longer fails with error 3903 when the server
-  has already rolled the transaction back, e.g. after a conversion error (#296).
-  ``rollback()`` no longer fails in this case if the server language is not
-  English. Both also work after an uncommittable transaction (error 3998).
-
-- Accept IPv6 addresses without a port as the server name: ``'::1'`` and
-  ``'[::1]'``. The *port* argument is added to them, as to other names (#642).
-
-  Compatibility note: ``'::1:1433'`` used to mean port 1433 of ``::1``. It is now
-  read as an address; write ``'[::1]:1433'``.
-
-- A port after a comma in the server name, ``'SQLHOST,5000'``, works as
-  documented. Such a name used to fail to connect.
-
-- Add the ``packet_size`` parameter to ``pymssql.connect()`` and
-  ``_mssql.connect()``. SQL Server limits a query to 65,535 packets, so larger
-  packets allow larger queries (#627, #805).
-
-- Stored procedure calls no longer fail with "Unknown error" for non-ASCII strings
-  longer than 4000 bytes in UTF-8, and no longer truncate input arguments longer
-  than 8000 bytes with older FreeTDS versions (#275). Non-ASCII strings longer than
-  4000 characters need TDS 7.2 or later. Output parameters keep their limits.
-
-  Compatibility note: such non-ASCII strings are now sent as Unicode, so SQL Server
-  rejects XML in them that declares an encoding like ``windows-1252``, as it does
-  for shorter strings. A non-ASCII string longer than 4000 characters is an error
-  for a ``sql_variant`` parameter.
-
-- A ``callproc()`` that fails because of an argument, for example one of an
-  unsupported type, no longer breaks the next ``callproc()`` on the connection.
-
-- ``callproc()`` raises ``pymssql.InterfaceError`` for a parameter of an unsupported
-  type and other driver errors, as documented.
-
-  Compatibility note: it used to raise ``_mssql.MSSQLDriverException``, which is not
-  a ``pymssql.Error``.
-
-- Output parameters and the return status of a stored procedure that returns rows
-  are available after ``Cursor.nextset()`` has returned ``None``: read them from
-  the new attribute ``Cursor.proc_params`` and from ``Cursor.returnvalue``. The
-  server sends them after the rows, so the result of ``callproc()`` still
-  has the values that were passed (#714, #746). ``execute()`` and
-  ``executemany()`` reset both attributes to ``None``.
-
-  Compatibility note: until then ``Cursor.returnvalue`` and the result of
-  ``_mssql.MSSQLStoredProcedure.execute()`` are ``None``. They used to be 0,
-  whatever the procedure returned.
+- Importing pymssql no longer turns the global interpreter lock (GIL) on in
+  free-threaded Python: the extension modules are built with the Cython directive
+  ``freethreading_compatible``. As before, two threads must not use the same
+  connection at the same time; see "Can I use pymssql with threads?" in the FAQ.
 
 - ``DatabaseError`` and its subclasses have the attributes ``number``,
   ``severity``, ``state``, ``server``, ``procedure``, ``line`` and ``messages``.
@@ -137,49 +60,55 @@ General
   cancelled. ``args`` is unchanged, and ``__cause__`` is the ``_mssql`` exception
   (#45, #1041).
 
+- Output parameters and the return status of a stored procedure that returns rows
+  are available after ``Cursor.nextset()`` has returned ``None``: read them from
+  the new attribute ``Cursor.proc_params`` and from ``Cursor.returnvalue``. The
+  server sends them after the rows, so the result of ``callproc()`` still
+  has the values that were passed (#714, #746). ``execute()`` and
+  ``executemany()`` reset both attributes to ``None``.
+
+- Add the ``packet_size`` parameter to ``pymssql.connect()`` and
+  ``_mssql.connect()``. SQL Server limits a query to 65,535 packets, so larger
+  packets allow larger queries (#627, #805).
+
+- Accept IPv6 addresses without a port as the server name: ``'::1'`` and
+  ``'[::1]'``. The *port* argument is added to them, as to other names (#642).
+
 - A message handler (``_mssql.MSSQLConnection.set_msghandler()``) with a ``msgno``
   parameter gets the message number (#1041). A handler that raises an exception no
   longer hides the error of the server.
 
-- A pickled ``_mssql.MSSQLDatabaseException`` keeps its attributes. They used to
-  be reset to zero or ``None`` when it was unpickled.
+- Add ``_mssql.MSSQLConnection.execute_many()``, an alias of ``executemany()``
+  named like the other ``execute_*`` methods (#904).
 
-- Placeholders inside string literals, quoted names and comments are not replaced
-  by query parameters, so ``"... LIKE '%summary%' AND id < %s"`` works (#424).
+Performance
+-----------
 
-  Compatibility note: a query that relied on the replacement, such as
-  ``execute("SELECT '%d'", (5,))`` or ``execute("EXEC('SELECT %d')", (5,))``, now
-  raises ``ValueError``. Remove the quotes around the placeholder; pymssql quotes
-  values itself. There is no error if a named parameter is also used outside
-  quotes: ``'id-%(x)s'`` is then sent unchanged. Nor is there one for
-  ``params=None`` without a placeholder outside quotes: the query is sent unchanged.
+- ``bulk_copy()`` is about 2.5 times faster in a local test for datetimes in DATETIME
+  and DATETIME2 columns, because it no longer converts them to text.
+  DATETIMEOFFSET values are slower to send than before, but their offset is now
+  stored. Thanks to Alex Glass.
 
-- ``pymssql.output(decimal.Decimal)`` works without a starting value. It used to
-  fail with DB-Library error 20113. The result is exact for ``decimal`` and
-  ``numeric`` parameters, but a ``money`` result is rounded to 2 decimals and a
-  ``float`` result to 6 digits. To avoid that use
-  ``pymssql.output(Decimal, Decimal('0.0000'))`` for ``money``, which sends 0 instead
-  of NULL, and ``pymssql.output(float)`` for ``float``.
+- Fetching rows is faster: about 40% for strings and 20% for floats and datetimes
+  in a local test. ``bulk_copy()`` is about 15 to 30% faster for strings and
+  numbers. pymssql now spends less time on finding the type of each value.
 
-- ``_mssql.MSSQLStoredProcedure.bind()`` with ``output=True`` and ``null=True`` no
-  longer rounds the result of a ``SQLDECIMAL`` or ``SQLNUMERIC`` parameter to an
-  integer.
+Bug fixes
+---------
 
-  Compatibility note: if the procedure declares the parameter as ``float``, the
-  result now has 6 digits, so 1234567.891 is returned as 1234570 instead of 1234568.
-  Use ``SQLFLT8`` for such parameters. ``execute()`` now raises
-  ``MSSQLDriverException`` if the result is not a finite number, for example because
-  the procedure declares the parameter as ``varchar`` and returns ``'abc'``. The
-  procedure has run by then, and the other output values are stored.
+bulk_copy()
+~~~~~~~~~~~
 
-- ``Cursor.callproc()`` resets ``Cursor.description``. If the call failed, it used to
-  describe the result of the previous query.
+- ``bulk_copy()`` sends dates and datetimes as native values. They used to be sent as
+  text, which stored some values wrong without an error: microseconds were cut to
+  milliseconds, the UTC offset of DATETIMEOFFSET values was dropped, so they were
+  stored as ``+00:00``, and years before 1753 could change. Check such data if it was
+  loaded with an earlier version.
 
-- ``Cursor.callproc()`` sets ``Cursor.rowcount`` and ``Cursor.rownumber`` like
-  ``Cursor.execute()`` does. They used to keep the values of the previous query.
-
-- bulk_copy(): store empty strings and empty binary values as empty instead of
-  NULL. Thanks to josham.
+  DATETIME2 and DATETIMEOFFSET preserve microseconds up to the column scale.
+  DATETIME rounds to the nearest 1/300 second. Before TDS 7.3, DATE, DATETIME2 and
+  DATETIMEOFFSET still use ISO text, rounded to the column scale. Thanks to Alex
+  Glass.
 
 - ``bulk_copy()`` lets the server resolve the table name when it looks up
   Unicode and identity columns. The lookup used to find nothing, without an
@@ -192,42 +121,141 @@ General
   hidden period columns. In the latter, dates sent as text could also be stored
   as different dates. Thanks to Alex Glass.
 
+- ``bulk_copy()`` stores empty strings and empty binary values as empty instead of
+  NULL. Thanks to josham.
+
+- ``bulk_copy()`` checks dates and datetimes in sequences before sending
+  rows. Iterators are checked as they are consumed; with autocommit enabled,
+  an error can leave earlier batches committed. Thanks to Alex Glass.
+
+Connections and transactions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- ``Connection.commit()`` starts a new transaction when it fails because the
+  server has already rolled the transaction back. The call still raises
+  ``OperationalError``, but later commits work. They used to fail until
+  ``rollback()`` was called (#747).
+
+- ``Connection.autocommit(True)`` no longer fails with error 3903 when the server
+  has already rolled the transaction back, e.g. after a conversion error (#296).
+  ``rollback()`` no longer fails in this case if the server language is not
+  English. Both also work after an uncommittable transaction (error 3998).
+
+- The user name and password are encoded in the client character set given to
+  FreeTDS. A password with a character such as ``§`` failed to log in when that
+  was not UTF-8 (#626).
+
+- A port after a comma in the server name, ``'SQLHOST,5000'``, works as
+  documented. Such a name used to fail to connect.
+
+- An empty ``charset`` means ``UTF-8``. Every query used to fail on such a
+  connection.
+
+- A ``charset`` name of 100 bytes or more raises ``ValueError``. It used to be
+  copied without its terminating NUL, and FreeTDS read past the end of the
+  buffer.
+
+- A connect that raises before reaching the server frees its login record. An
+  unknown ``charset`` or ``tds_version``, or a user name or password the
+  charset cannot encode, used to leak it.
+
+- A query no longer fails with ``TypeError`` if another thread removes the callback
+  with ``set_wait_callback(None)`` while the query runs.
+
+Query parameters
+~~~~~~~~~~~~~~~~
+
+- Placeholders inside string literals, quoted names and comments are not replaced
+  by query parameters, so ``"... LIKE '%summary%' AND id < %s"`` works (#424).
+
+Stored procedures
+~~~~~~~~~~~~~~~~~
+
+- Stored procedure calls no longer fail with "Unknown error" for non-ASCII strings
+  longer than 4000 bytes in UTF-8, and no longer truncate input arguments longer
+  than 8000 bytes with older FreeTDS versions (#275). Non-ASCII strings longer than
+  4000 characters need TDS 7.2 or later. Output parameters keep their limits.
+
+- A ``callproc()`` that fails because of an argument, for example one of an
+  unsupported type, no longer breaks the next ``callproc()`` on the connection.
+
+- ``pymssql.output(decimal.Decimal)`` works without a starting value. It used to
+  fail with DB-Library error 20113. The result is exact for ``decimal`` and
+  ``numeric`` parameters, but a ``money`` result is rounded to 2 decimals and a
+  ``float`` result to 6 digits. To avoid that use
+  ``pymssql.output(Decimal, Decimal('0.0000'))`` for ``money``, which sends 0 instead
+  of NULL, and ``pymssql.output(float)`` for ``float``.
+
+- ``_mssql.MSSQLStoredProcedure.bind()`` with ``output=True`` and ``null=True`` no
+  longer rounds the result of a ``SQLDECIMAL`` or ``SQLNUMERIC`` parameter to an
+  integer.
+
+- With ``use_datetime2=True``, ``callproc()`` sends datetimes with microseconds.
+
+- ``Cursor.callproc()`` resets ``Cursor.description``. If the call failed, it used to
+  describe the result of the previous query.
+
+- ``Cursor.callproc()`` sets ``Cursor.rowcount`` and ``Cursor.rownumber`` like
+  ``Cursor.execute()`` does. They used to keep the values of the previous query.
+
+Errors and messages
+~~~~~~~~~~~~~~~~~~~
+
+- ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException`` keep their
+  values: they used to point into buffers of the connection, which later messages
+  overwrite and ``close()`` frees.
+
+- A pickled ``_mssql.MSSQLDatabaseException`` keeps its attributes. They used to
+  be reset to zero or ``None`` when it was unpickled.
+
+Documentation
+-------------
+
+- Document how date and time query parameters are sent and converted (#889).
+
+Breaking changes
+----------------
+
+bulk_copy()
+~~~~~~~~~~~
+
+- ``bulk_copy()`` raises ``TypeError`` for mismatched
+  dates and datetimes rather than implicitly converting them. Pass an aware
+  datetime for DATETIMEOFFSET and a naive datetime for DATETIME, DATETIME2
+  or SMALLDATETIME. For character columns, supply a string. Out-of-range values and
+  SMALLDATETIME values with seconds or microseconds raise ``ValueError``. Thanks to
+  Alex Glass.
+
 - ``bulk_copy()`` raises ``ProgrammingError`` if it cannot determine the
   columns of the table. On SQL Server versions before 2012, names with
   spaces around the dots (e.g. ``dbo . orders``) now raise this error.
   Previously, the copy could succeed but store incorrect data. Use
   ``dbo.orders`` instead. Thanks to Alex Glass.
 
-- ``bulk_copy()`` accepts ``datetime.date`` for DATE columns across the
-  full year range (1 to 9999). ``callproc()`` also accepts ``datetime.date``.
-  Thanks to Alex Glass.
+- Empty strings and empty binary values are no longer stored as NULL. Pass ``None``
+  to store NULL.
 
-- Behaviour change: ``bulk_copy()`` raises ``TypeError`` for mismatched
-  dates and datetimes rather than implicitly converting them. Pass an aware
-  datetime for DATETIMEOFFSET and a naive datetime for DATETIME, DATETIME2
-  or SMALLDATETIME. For character columns, supply a string. Thanks to Alex Glass.
+Query parameters
+~~~~~~~~~~~~~~~~
 
-- DATETIME2 and DATETIMEOFFSET preserve microseconds up to the column scale.
-  DATETIME rounds to the nearest 1/300 second. Out-of-range values and
-  SMALLDATETIME values with seconds or microseconds raise ``ValueError``.
-  Before TDS 7.3, DATE, DATETIME2 and DATETIMEOFFSET use ISO text, rounded to
-  the column scale. Thanks to Alex Glass.
+- Placeholders in string literals, quoted names and comments are no longer replaced
+  (#424). A query that relied on the replacement, such as
+  ``execute("SELECT '%d'", (5,))`` or ``execute("EXEC('SELECT %d')", (5,))``, now
+  raises ``ValueError``. Remove the quotes around the placeholder; pymssql quotes
+  values itself. There is no error if a named parameter is also used outside
+  quotes: ``'id-%(x)s'`` is then sent unchanged. Nor is there one for
+  ``params=None`` without a placeholder outside quotes: the query is sent unchanged.
 
-- ``bulk_copy()`` checks dates and datetimes in sequences before sending
-  rows. Iterators are checked as they are consumed; with autocommit enabled,
-  an error can leave earlier batches committed. Thanks to Alex Glass.
+- Since 2.4.8 the UTC offset of ``zoneinfo`` zones is sent,
+  so using such a datetime with a DATETIME or SMALLDATETIME column fails with
+  error 241 or 295. The offset used to be lost for some zones, and the query
+  worked. Convert the value to the time zone of the column and remove its
+  ``tzinfo``.
 
-- With ``use_datetime2=True``, ``callproc()`` sends datetimes with microseconds.
+Stored procedures
+~~~~~~~~~~~~~~~~~
 
-  Compatibility note: DATETIME and SMALLDATETIME parameters accept only whole
-  milliseconds, so other values now fail with error 8114. They used to be
-  truncated. ``execute()`` already fails for every datetime sent to these types
-  with this option.
-
-- ``_mssql.MSSQLStoredProcedure.bind()`` raises ``TypeError`` for a
-  ``datetime.datetime`` with ``SQLDATE``. It used to drop the time.
-
-- Behaviour change: with no initial value, ``pymssql.output(datetime.date)``
+- With no initial value, ``pymssql.output(datetime.date)``
   now declares the parameter as DATE and returns a ``datetime.date`` instead
   of a ``datetime.datetime``. If the procedure's output parameter is DATETIME,
   the time part is lost; use ``pymssql.output(datetime.datetime)`` to keep it.
@@ -238,15 +266,55 @@ General
   date as text and returns a ``str`` for both DATE and DATETIME parameters.
   Thanks to Alex Glass.
 
-- Fetching rows and ``bulk_copy()`` are faster, most of all for strings.
+- If a stored procedure returns rows, ``Cursor.returnvalue`` and the result of
+  ``_mssql.MSSQLStoredProcedure.execute()`` are ``None`` until the rows have been
+  read. They used to be 0, whatever the procedure returned.
 
-- Importing pymssql no longer turns the global interpreter lock (GIL) on in
-  free-threaded Python: the extension modules are built with the Cython directive
-  ``freethreading_compatible``. As before, two threads must not use the same
-  connection at the same time; see "Can I use pymssql with threads?" in the FAQ.
+- With ``use_datetime2=True``, DATETIME and SMALLDATETIME parameters of
+  ``callproc()`` accept only whole milliseconds, so other values now fail with
+  error 8114. They used to be truncated. ``execute()`` already fails for every
+  datetime sent to these types with this option.
 
-- A query no longer fails with ``TypeError`` if another thread removes the callback
-  with ``set_wait_callback(None)`` while the query runs.
+- Non-ASCII strings longer than 4000 bytes in UTF-8 are now sent as Unicode, so SQL
+  Server rejects XML in them that declares an encoding like ``windows-1252``, as it
+  does for shorter strings. A non-ASCII string longer than 4000 characters is an
+  error for a ``sql_variant`` parameter.
+
+- ``_mssql.MSSQLStoredProcedure.bind()`` raises ``TypeError`` for a
+  ``datetime.datetime`` with ``SQLDATE``. It used to drop the time.
+
+- If a ``SQLDECIMAL`` or ``SQLNUMERIC`` parameter is bound with ``output=True`` and
+  ``null=True``, but the procedure declares it as ``float``, the
+  result now has 6 digits, so 1234567.891 is returned as 1234570 instead of 1234568.
+  Use ``SQLFLT8`` for such parameters. ``execute()`` now raises
+  ``MSSQLDriverException`` if the result is not a finite number, for example because
+  the procedure declares the parameter as ``varchar`` and returns ``'abc'``. The
+  procedure has run by then, and the other output values are stored.
+
+Errors and messages
+~~~~~~~~~~~~~~~~~~~
+
+- Server error messages are ``str``, decoded with the connection charset
+  (#289). They used to be ``bytes``: remove any ``.decode()`` calls on them. This
+  applies to ``args`` of ``pymssql`` exceptions and to ``args``,
+  ``text``, ``srvname`` and ``procname`` of ``_mssql.MSSQLDatabaseException``.
+  ``MSSQLDatabaseException.message`` no longer shows the text as ``b'...'``.
+
+- ``callproc()`` raises ``pymssql.InterfaceError`` for a parameter of an unsupported
+  type and other driver errors, as documented. It used to raise
+  ``_mssql.MSSQLDriverException``, which is not a ``pymssql.Error``.
+
+Connections
+~~~~~~~~~~~
+
+- The server name ``'::1:1433'`` used to mean port 1433 of ``::1``. It is now
+  read as an address; write ``'[::1]:1433'``.
+
+Removed
+~~~~~~~
+
+- ``_mssql.test_err_handler()`` is removed. It was an undocumented helper for
+  the tests.
 
 
 Version 2.4.8 - 2026-12-13 - Mikhail Terekhov
