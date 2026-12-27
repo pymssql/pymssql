@@ -929,6 +929,15 @@ def substitute_params(
     """
     ...
 
+def bind_params(
+    toformat: str | bytes, params: QueryParams, use_datetime2: bool = False, charset: str = "utf-8", first: int = 1
+) -> tuple[bytes, list[bytes], list[tuple[int, bytes]], int]:
+    """Bind parameters for ``sp_executesql``; exposed for unit tests.
+
+    :meta private:
+    """
+    ...
+
 def connect(
     server: str = "localhost",
     user: str | None = None,
