@@ -17,6 +17,7 @@ cdef class MSSQLConnection:
     cdef char *_charset
     cdef int _max_query_size
     cdef bool use_datetime2
+    cdef bint _server_side_params
     cdef bool encode_utf16
     cdef bool send_uuid_output
     cdef object _input_charset
@@ -34,6 +35,16 @@ cdef class MSSQLConnection:
     # Counts queries and procedure calls, to tell whose results are current.
     # select_db() is not counted: it fails while results are pending and keeps them.
     cdef unsigned long request_count
+    # Whether the last query was sent by run_with_params().
+    cdef bint _sent_by_rpc
+    # The id of the last INSERT if run_with_params() sent it: SCOPE_IDENTITY() in a
+    # later query does not see it.
+    cdef object _identity
+    # Whether the identity property returns _identity.
+    cdef bint _identity_by_rpc
+    # Whether the server has yet to send it, and the request_count of that call.
+    cdef bint _identity_pending
+    cdef unsigned long _identity_request
     cdef int last_msg_no
     cdef int last_msg_severity
     cdef int last_msg_state
@@ -65,7 +76,9 @@ cdef class MSSQLConnection:
     cdef fetch_next_row(self, int, int)
     cdef input_to_client(self, value)
     cdef format_and_run_query(self, query_string, params=?, bint encoded=?)
+    cdef run_with_params(self, bytes statement, list declarations, list values)
     cdef format_sql_command(self, format, params=?)
+    cdef save_identity(self)
     cdef get_result(self)
     cdef get_row(self, int, int)
 

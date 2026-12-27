@@ -282,6 +282,11 @@ class MSSQLConnection:
             so a larger packet size allows larger queries; see
             :attr:`max_query_size`. When ``None`` (the default), the
             size configured in FreeTDS is used, or 4096.
+        server_side_params (bool): Whether the parameters of a query are sent
+            separately from the SQL text, through ``sp_executesql``, so that the
+            server never reads them as SQL. When ``False`` (the default), pymssql
+            quotes the values and puts them into the SQL text. It needs TDS 7.2 or
+            later. See :attr:`MSSQLConnection.server_side_params`.
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
@@ -291,7 +296,8 @@ class MSSQLConnection:
         MSSQLDatabaseException: The server reported an error while connecting.
         MSSQLDriverException: DB-Library failed, e.g. it could not set up the
             login or the connection properties, or the connection failed and the
-            server gave no error message.
+            server gave no error message, or *server_side_params* is
+            true and the TDS version is below 7.2.
 
     .. versionadded:: 2.1.1
         The *conn_properties* parameter.
@@ -319,6 +325,9 @@ class MSSQLConnection:
 
     .. versionchanged:: 2.5.1
         *encryption* accepts ``'strict'``.
+
+    .. versionadded:: 2.5.1
+        The *server_side_params* parameter.
     """
 
     debug_queries: bool
@@ -417,6 +426,24 @@ class MSSQLConnection:
         ...
 
     @property
+    def server_side_params(self) -> bool:
+        """bool: Whether query parameters are sent separately from the SQL text.
+
+        If true, queries with parameters run through ``sp_executesql``. If false,
+        pymssql quotes the values and puts them into the SQL text. It applies to
+        the queries sent after it is set. Read/write.
+
+        Raises:
+            MSSQLDriverException: It is set to true on a connection that is closed or
+                uses a TDS version below 7.2.
+
+        .. versionadded:: 2.5.1
+        """
+        ...
+
+    @server_side_params.setter
+    def server_side_params(self, value: bool) -> None: ...
+    @property
     def max_query_size(self) -> int:
         """int: The maximum size in bytes of a batch sent by :meth:`executemany`.
 
@@ -446,6 +473,7 @@ class MSSQLConnection:
         use_datetime2: bool = False,
         conn_properties: str | list[str] | None = None,
         packet_size: int | None = None,
+        server_side_params: bool = False,
     ) -> None: ...
     def __dealloc__(self) -> None: ...
     def __enter__(self) -> MSSQLConnection:
@@ -952,6 +980,7 @@ def connect(
     use_datetime2: bool = False,
     conn_properties: str | list[str] | None = None,
     packet_size: int | None = None,
+    server_side_params: bool = False,
 ) -> MSSQLConnection:
     """Create a :class:`MSSQLConnection`; accepts its arguments.
 
