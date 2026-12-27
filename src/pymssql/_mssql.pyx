@@ -74,6 +74,7 @@ import inspect
 import os
 import sys
 import socket
+import struct
 import decimal
 import binascii
 import codecs
@@ -99,6 +100,7 @@ class datetime2(datetime.datetime):
 
 from .sqlfront cimport *
 
+from libc.math cimport isfinite
 from libc.stdio cimport fprintf, snprintf, stderr, FILE
 from libc.string cimport strlen, strncpy, memcpy, memset
 
@@ -3189,6 +3191,20 @@ cdef str _format_utcoffset(value):
     hours, minutes = divmod(abs(seconds) // 60, 60)
     return f'{sign}{hours:02d}:{minutes:02d}'
 
+cdef str _temporal_text(value, use_datetime2):
+    """Return a datetime, date or time as the text of its literal, without quotes."""
+    if isinstance(value, datetime.datetime):
+        t = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.')
+        tz = _format_utcoffset(value)
+        if use_datetime2 or tz or isinstance(value, datetime2):
+            t += value.strftime('%f')
+        else:
+            t += f'{(value.microsecond // 1000):03d}'
+        return t + tz
+    if isinstance(value, datetime.date):
+        return value.strftime(f'{value.year:04}-%m-%d')
+    return value.strftime('%H:%M:%S.%f')
+
 cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
     # Subclasses can override methods such as replace() and __str__(), so use those
     # of the base type. Otherwise the text of a value could end up outside the quotes.
@@ -3237,21 +3253,8 @@ cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
         if isinstance(value, str):
             return '0x' + value.encode('hex')
 
-    if isinstance(value, datetime.datetime):
-        t = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.')
-        tz = _format_utcoffset(value)
-        if use_datetime2 or tz or isinstance(value, datetime2):
-            t += value.strftime('%f')
-        else:
-            t += f'{(value.microsecond // 1000):03d}'
-        t = f"'{t}{tz}'"
-        return t.encode(charset)
-
-    if isinstance(value, datetime.date):
-        return value.strftime(f"'{value.year:04}-%m-%d'").encode(charset)
-
-    if isinstance(value, datetime.time):
-        return value.strftime("'%H:%M:%S.%f'").encode(charset)
+    if isinstance(value, (datetime.date, datetime.time)):
+        return f"'{_temporal_text(value, use_datetime2)}'".encode(charset)
 
     raise ValueError(f"Unsupported parameter type: {type(value)}")
 
@@ -3352,18 +3355,23 @@ cdef bint _ends_in_open_text(query, charset):
         if match.group() == '/*':
             pos = _comment_end(query, pos, _re_comment_mark_str)
 
-cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8'):
-
+cdef bytes _format_bytes(toformat, charset):
+    """Return a query with placeholders as bytes in the client character set."""
     if isinstance(toformat, str):
-        toformat = toformat.encode(charset)
-    elif not isinstance(toformat, bytes):
+        return toformat.encode(charset)
+    if not isinstance(toformat, bytes):
         raise exceptions.ProgrammingError(f"Query should be string or bytes, got {type(toformat)}")
+    return toformat
 
-    if params is NoParams:
-        return toformat
+cdef tuple _render_params(bytes toformat, params, resolve, charset):
+    """
+    Replace the placeholders of a query. This is the only placeholder parser: both
+    client-side quoting and server-side parameters use it.
 
-    quoted = _quote_data(params, use_datetime2, charset)
-
+    resolve(key) returns the bytes that replace a placeholder; key is the key of the
+    dict, or the 0-based position. Returns the query and the number of placeholders
+    replaced.
+    """
     # Copy the query piece by piece, so that the values are not searched again.
     cdef list parts = []
     cdef list ignored = []
@@ -3371,6 +3379,8 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
     cdef Py_ssize_t search_pos = 0  # end of the text searched
     cdef Py_ssize_t used = 0
     cdef bint by_name = isinstance(params, dict)
+    # A value that is not a sequence is a single parameter.
+    cdef Py_ssize_t available = len(params) if isinstance(params, (list, tuple)) else 1
     cdef bint as_text = codecs.lookup(charset).name != 'utf-8'
 
     if as_text:
@@ -3401,13 +3411,13 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
             if param_key not in params:
                 raise ValueError('params dictionary did not contain value for placeholder: %s' % param_key)
             used_keys.add(param_key)
-            param_val = quoted[param_key]
+            param_val = resolve(param_key)
         else:
             """ position based substitution """
-            if used >= len(quoted):
+            if used >= available:
                 raise ValueError('more placeholders in sql than params available')
-            param_val = quoted[used]
-            used += 1
+            param_val = resolve(used)
+        used += 1
         before = _query_bytes(source[pos:match.start()], charset)
         parts.append(before)
         param_val = ensure_bytes(param_val, charset)
@@ -3425,7 +3435,7 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
                 raise ValueError(
                     'the placeholder for parameter %s is inside a string literal, '
                     'quoted name or comment' % param_key)
-    elif ignored and used < len(quoted) and not (params is None and used == 0):
+    elif ignored and used < available and not (params is None and used == 0):
         # None is a single NULL value, but it is also passed for "no parameters":
         # without a placeholder outside quotes, the query is sent unchanged.
         raise ValueError(
@@ -3434,9 +3444,184 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
             'query has no parameters')
 
     if PYMSSQL_DEBUG == 1 and ignored:
-        print(f"_mssql._substitute_params(): left {len(ignored)} quoted placeholder(s) alone",
+        print(f"_mssql._render_params(): left {len(ignored)} quoted placeholder(s) alone",
               file=sys.stderr)
-    return b''.join(parts)
+    return b''.join(parts), used
+
+cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8'):
+    """Replace the placeholders of a query with quoted values."""
+    cdef bytes query = _format_bytes(toformat, charset)
+    if params is NoParams:
+        return query
+    # Quote all values first, so that an unsupported one always raises.
+    quoted = _quote_data(params, use_datetime2, charset)
+    return _render_params(query, params, quoted.__getitem__, charset)[0]
+
+##############################
+## Server-Side Parameters   ##
+##############################
+cdef object _base_value(value):
+    """
+    Return a str, bytes or bytearray value as an exact str or bytes object, and any
+    other value unchanged. Subclasses can override methods, e.g. replace().
+    """
+    if isinstance(value, str):
+        return ''.join((value,))
+    if isinstance(value, bytes):
+        return b''.join((value,))
+    if isinstance(value, bytearray):
+        return bytes(value)
+    return value
+
+cdef bytes _constant(value):
+    """
+    Return the SQL constant for NULL or an empty value, None for any other value.
+
+    DB-Library sends a value of length 0 as NULL, and a NULL parameter has a type,
+    e.g. nvarchar, which does not fit every column. Both are therefore part of the
+    statement. The text is fixed, so it cannot carry SQL.
+    """
+    if value is None:
+        return b'NULL'
+    if isinstance(value, (str, bytes, bytearray)) and not _base_value(value):
+        if isinstance(value, str):
+            return b"N''"
+        return b'0x' if isinstance(value, bytearray) else b"''"
+    return None
+
+cdef tuple _bind_float(value, value_type):
+    """Bind a float; value_type is the type of the parameter, for the error message."""
+    # The server closes the connection when it gets an infinite number.
+    if not isfinite(value):
+        raise ValueError(f"SQL Server has no value for this {value_type.__name__}: "
+                         "it is NaN, infinite or too large")
+    return b'float', SYBFLT8, struct.pack('=d', value)
+
+cdef int _nvarchar_type(Py_ssize_t units):
+    """Return the DB-Library type for text with this number of UTF-16 units."""
+    return TDS_NVARCHAR if units <= 4000 else SYBNTEXT
+
+cdef tuple _bind_decimal(value):
+    """Bind an exact Decimal as text: that keeps all digits."""
+    if not value.is_finite():
+        return _bind_float(float('nan'), decimal.Decimal)
+    cdef str text = format(value, 'f')
+    integer, _, fraction = text.lstrip('-').partition('.')
+    cdef Py_ssize_t scale = len(fraction)
+    cdef Py_ssize_t precision = max(len(integer.lstrip('0')) + scale, 1)
+    if precision > _MAX_DECIMAL_LITERAL_DIGITS:
+        if 'E' in str(value):
+            # As for the literal: only a float can represent it. A value that is too
+            # large even for that becomes infinite.
+            return _bind_float(float(value), decimal.Decimal)
+        # The server reports the overflow.
+        precision = _MAX_DECIMAL_LITERAL_DIGITS
+        scale = min(scale, precision)
+    return (f'decimal({precision},{scale})'.encode('ascii'),
+            _nvarchar_type(len(text)), text.encode('ascii'))
+
+cdef tuple _bind_str(str value, charset):
+    cdef Py_ssize_t units = len(value)
+    if units <= 4000 and not value.isascii():
+        # Characters outside the BMP take two UTF-16 units.
+        units += sum([ch > '\uffff' for ch in value])
+    return (b'nvarchar(4000)' if units <= 4000 else b'nvarchar(max)',
+            _nvarchar_type(units), value.encode(charset))
+
+cdef tuple _bind_bytes(bytes value, bint is_text):
+    """Bind bytes as VARCHAR if is_text is true, else as VARBINARY."""
+    cdef bint is_long = len(value) > 8000
+    if is_text:
+        return ((b'varchar(max)', SYBTEXT, value) if is_long
+                else (b'varchar(8000)', SYBVARCHAR, value))
+    return ((b'varbinary(max)', SYBIMAGE, value) if is_long
+            else (b'varbinary(8000)', SYBVARBINARY, value))
+
+cdef tuple _bind_value(value, use_datetime2, charset):
+    """
+    Return the SQL type, the DB-Library type and the data, which is never empty, of a
+    value that _constant() has no constant for.
+
+    The SQL types are those of the literals of _quote_simple_value(), except that of a
+    float, whose literal is a decimal if it is short enough. As there, subclasses are
+    bound by their value.
+    """
+    cdef tuple result
+    if isinstance(value, bool):
+        result = b'int', SYBINT4, struct.pack('=i', 1 if value else 0)
+    elif isinstance(value, float):
+        result = _bind_float(value, float)
+    elif isinstance(value, int):
+        value = int.__index__(value)
+        if MIN_INT <= value <= MAX_INT:
+            result = b'int', SYBINT4, struct.pack('=i', value)
+        else:
+            text = int.__repr__(value)
+            digits = min(len(text.lstrip('-')), _MAX_DECIMAL_LITERAL_DIGITS)
+            result = (f'decimal({digits},0)'.encode('ascii'),
+                      _nvarchar_type(len(text)), text.encode('ascii'))
+    elif isinstance(value, decimal.Decimal):
+        result = _bind_decimal(decimal.Decimal(value))
+    elif isinstance(value, uuid.UUID):
+        result = b'nvarchar(36)', TDS_NVARCHAR, uuid.UUID.__str__(value).encode('ascii')
+    elif isinstance(value, str):
+        result = _bind_str(_base_value(value), charset)
+    elif isinstance(value, bytearray):
+        result = _bind_bytes(_base_value(value), False)
+    elif isinstance(value, bytes):
+        value = _base_value(value)
+        result = _bind_bytes(value, value.isascii() and b'\0' not in value)
+    elif isinstance(value, (datetime.date, datetime.time)):
+        result = (b'varchar(40)', SYBVARCHAR,
+                  _temporal_text(value, use_datetime2).encode(charset))
+    else:
+        raise ValueError(f"Unsupported parameter type: {type(value)}")
+    if PYMSSQL_DEBUG == 1:
+        print(f"_mssql._bind_value(): wire type {result[1]}, {len(result[2])} bytes",
+              file=sys.stderr)
+    return result
+
+cdef tuple _bind_params(toformat, params, use_datetime2, charset, int first):
+    """
+    Replace the placeholders of a query with parameters of sp_executesql, @__p1 and so
+    on; first is the number of the first one. The values never become part of the
+    statement, except the constants of _constant().
+
+    Returns the statement, the declarations of the parameters, their (DB-Library type,
+    data) pairs and the number of placeholders replaced.
+    """
+    # first has no default: Cython 3.1 does not pass the value of an optional C
+    # argument to nested functions.
+    cdef list declarations = []
+    cdef list values = []
+    cdef dict tokens = {}
+
+    def bind_one(value):
+        constant = _constant(value)
+        if constant is not None:
+            return constant
+        sql_type, wire_type, data = _bind_value(value, use_datetime2, charset)
+        name = b'@__p%d' % (first + len(values))
+        declarations.append(name + b' ' + sql_type)
+        values.append((wire_type, data))
+        return name
+
+    def resolve(key):
+        # The spaces keep the token apart from a word next to the placeholder.
+        if key not in tokens:
+            value = params[key] if isinstance(params, (dict, list, tuple)) else params
+            if isinstance(value, (list, tuple)):
+                items = b' , '.join([bind_one(item) for item in value])
+                tokens[key] = b' ( ' + items + b' ) ' if items else b' () '
+            else:
+                tokens[key] = b' ' + bind_one(value) + b' '
+        return tokens[key]
+
+    statement, used = _render_params(_format_bytes(toformat, charset), params, resolve, charset)
+    if PYMSSQL_DEBUG == 1:
+        print(f"_mssql._bind_params(): {used} placeholders, {len(values)} parameters",
+              file=sys.stderr)
+    return statement, declarations, values, used
 
 # We'll add these methods to the module to allow for unit testing of the
 # underlying C methods.
@@ -3460,6 +3645,13 @@ def substitute_params(toformat, params=NoParams, use_datetime2=False, charset='u
     :meta private:
     """
     return _substitute_params(toformat, params, use_datetime2, charset)
+
+def bind_params(toformat, params, use_datetime2=False, charset='utf-8', first=1):
+    """Bind parameters for ``sp_executesql``; exposed for unit tests.
+
+    :meta private:
+    """
+    return _bind_params(toformat, params, use_datetime2, charset, first)
 
 ###########################
 ## Compatibility Aliases ##
