@@ -104,8 +104,7 @@ def test_section_sign_with_other_client_charset(create_login, tmp_path, monkeypa
 
 @pytest.mark.parametrize("charset", ["", None])
 def test_empty_charset_means_utf8(charset):
-    with pymssql.connect(server=config.server, port=config.port, user=config.user,
-                         password=config.password, charset=charset) as connection:
+    with pymssqlconn(charset=charset) as connection:
         with connection.cursor() as cursor:
             cursor.execute("SELECT %s", ("\u00a7",))
             assert cursor.fetchone()[0] == "\u00a7"

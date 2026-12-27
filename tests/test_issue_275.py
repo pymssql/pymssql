@@ -63,7 +63,8 @@ def test_callproc_too_long_for_sql_variant(conn, value):
     ("varbinary(max)", b"a" * 9000),
 ], ids=["a", "ж", "bytes"])
 def test_callproc_long_value_tds71(sql_type, value):
-    with pymssqlconn(tds_version="7.1") as connection:
+    # Server-side parameters need TDS 7.2.
+    with pymssqlconn(tds_version="7.1", server_side_params=False) as connection:
         assert _echo(connection, sql_type, value) == value
 
 

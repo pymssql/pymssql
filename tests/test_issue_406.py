@@ -26,8 +26,8 @@ pytestmark = pytest.mark.mssql_server_required
 
 @pytest.fixture
 def conn():
-    # KILL cannot run in a transaction.
-    with pymssqlconn(autocommit=True) as connection:
+    # KILL cannot run in a transaction, and it takes no variable as the session id.
+    with pymssqlconn(autocommit=True, server_side_params=False) as connection:
         cursor = connection.cursor()
         # Without VIEW SERVER STATE, sys.dm_exec_sessions shows only the login's own
         # session, and killed_conn could not wait for the killed one to go.

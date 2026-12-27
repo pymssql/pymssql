@@ -71,7 +71,9 @@ def test_batches_are_split_by_size(cursor):
     """A batch with its separators is not longer than max_query_size."""
     limit = 5000
     cursor.connection._conn.max_query_size = limit
-    rows = [(str(i),) for i in range(100)]
+    # Not a multiple of the batch size: with server-side parameters all full batches have
+    # the same length, and only the last one differs.
+    rows = [(str(i),) for i in range(101)]
 
     cursor.executemany(
         "INSERT INTO #t (v, size) SELECT %s, DATALENGTH(s.text) / 2 "

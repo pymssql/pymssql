@@ -64,6 +64,8 @@ cdef enum: MAX_QUERY_PARAMS = 2098
 # Without SET NOCOUNT ON the row count of the query would be that of the last SET. Both
 # SET NOCOUNT ON and @__id end with the call.
 cdef bytes _CAPTURE_IDENTITY = b"\n;SET NOCOUNT ON;SET @__id=SCOPE_IDENTITY()"
+cdef bytes _IDENTITY_DECLARATION = b"@__id numeric(38,0) output"
+cdef bytes _DECLARATION_SEPARATOR = b", "
 
 # The type code of UNIQUEIDENTIFIER, not in sybdb.h.
 cdef enum: SYBUNIQUE = 36
@@ -2227,7 +2229,7 @@ cdef class MSSQLConnection:
         if capture:
             limit -= 1
             statement += _CAPTURE_IDENTITY
-            declarations = declarations + [b'@__id numeric(38,0) output']
+            declarations = declarations + [_IDENTITY_DECLARATION]
 
         if len(values) > limit:
             raise MSSQLDriverException(
@@ -2238,7 +2240,8 @@ cdef class MSSQLConnection:
         # dbrpcsend() returns.
         cdef list arguments = [_statement_argument(statement)]
         if declarations:
-            arguments.append(_statement_argument(b', '.join(declarations)))
+            arguments.append(_statement_argument(
+                _DECLARATION_SEPARATOR.join(declarations)))
             arguments += values
 
         if PYMSSQL_DEBUG == 1:
@@ -2366,13 +2369,18 @@ cdef class MSSQLConnection:
         cdef list statements = []
         cdef list declarations = []
         cdef list values = []
-        cdef Py_ssize_t size = 0        # of the statements and the values
+        # What run_with_params() may add; part of the size of every batch.
+        cdef Py_ssize_t overhead = len(_CAPTURE_IDENTITY) + len(_IDENTITY_DECLARATION)
+        # The size of the statements, declarations and values.
+        cdef Py_ssize_t size = overhead
         cdef Py_ssize_t replaced = 0    # placeholders in the batch
 
         def bind(params):
             statement, row_declarations, row_values, used = _bind_params(
                 query_string, params, self.use_datetime2, self.charset, len(values) + 1)
             row_size = (len(statement) + len(_BATCH_SEPARATOR)
+                        + sum([len(declaration) + len(_DECLARATION_SEPARATOR)
+                               for declaration in row_declarations])
                         + sum([len(data) for _, data in row_values]))
             return statement, row_declarations, row_values, used, row_size
 
@@ -2399,7 +2407,7 @@ cdef class MSSQLConnection:
                                or len(values) + len(row[2]) > MAX_QUERY_PARAMS - 1
                                or size + row[4] >= self._max_query_size):
                 send()
-                statements, declarations, values, size, replaced = [], [], [], 0, 0
+                statements, declarations, values, size, replaced = [], [], [], overhead, 0
                 row = bind(params)  # numbered from 1
             statements.append(row[0])
             declarations += row[1]
