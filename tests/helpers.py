@@ -274,18 +274,42 @@ config = Config()
 
 global_mssqlconn = None
 
-def mssqlconn(conn_properties=None):
+def server_side_params_by_default():
+    """Whether the helpers turn server_side_params on, to run the suite in that mode.
+
+    Set PYMSSQL_TEST_SERVER_SIDE_PARAMS=1 for that. Tests that call connect() directly do
+    not use the mode. They test something before the first query with a parameter:
+
+    * connecting and its options: test_config, test_connection_as_dict, test_connections,
+      test_database, test_issue_325, test_login_record, test_pymssql
+      (TestBasicConnection), test_strict_encryption;
+    * failed logins and their messages: test_charset, test_connection_timeout,
+      test_err_handle, test_issue_45, test_issue_512, test_issue_852, test_login_errors,
+      test_memory;
+    * the default of the option itself: test_server_side_params.
+
+    test_sqlalchemy has an engine for each mode. Tests that pass
+    server_side_params=False say why.
+    """
+    return os.environ.get('PYMSSQL_TEST_SERVER_SIDE_PARAMS') == '1'
+
+
+def mssqlconn(conn_properties=None, server_side_params=None):
+    if server_side_params is None:
+        server_side_params = server_side_params_by_default()
     return _mssql.connect(
         server=config.server,
         user=config.user,
         password=config.password,
         database=config.database,
         port=config.port,
-        conn_properties=conn_properties
+        conn_properties=conn_properties,
+        server_side_params=server_side_params
     )
 
 
 def pymssqlconn(**kwargs):
+    kwargs.setdefault('server_side_params', server_side_params_by_default())
     return pymssql.connect(
         server=config.server,
         user=config.user,
@@ -321,7 +345,8 @@ def connect_test_server():
         log.warning("Could not connect to the test server (%s): %s",
                     _server_description(), exc)
         return False
-    log.info("Connected to the test server: %s", _server_description())
+    log.info("Connected to the test server: %s, server_side_params=%s",
+             _server_description(), server_side_params_by_default())
     return True
 
 

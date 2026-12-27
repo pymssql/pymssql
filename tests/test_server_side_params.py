@@ -2,6 +2,7 @@
 
 import datetime
 import logging
+import os
 import uuid
 from decimal import Decimal
 
@@ -9,7 +10,7 @@ import pymssql
 import pytest
 from pymssql import _mssql
 
-from .helpers import config, pymssqlconn
+from .helpers import config, mssqlconn, pymssqlconn
 
 log = logging.getLogger(__name__)
 
@@ -350,6 +351,16 @@ def test_default_is_off():
                          database=config.database, port=config.port) as connection:
         assert connection.server_side_params is False
         assert not uses_rpc(connection.cursor())
+
+
+def test_helpers_use_the_mode_of_the_test_run():
+    """PYMSSQL_TEST_SERVER_SIDE_PARAMS=1 runs the suite with the option on."""
+    expected = os.environ.get("PYMSSQL_TEST_SERVER_SIDE_PARAMS") == "1"
+    with pymssqlconn() as connection:
+        assert uses_rpc(connection.cursor()) == expected
+    with mssqlconn() as connection:
+        level = connection.execute_scalar("SELECT @@NESTLEVEL WHERE 1 = %s", (1,))
+        assert (level > 0) == expected
 
 
 def test_switch(conn):
