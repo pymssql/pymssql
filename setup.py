@@ -312,26 +312,7 @@ def ext_modules():
     return ext_modules
 
 
-def mk_long_description(numrev=1):
-    readme = (Path(__file__).parent / 'README.rst').read_text()
-    chlog = Path(__file__).parent / 'ChangeLog.rst'
-    lines = []
-    with chlog.open('r') as f:
-        count = 0
-        l = f.readline()
-        while l:
-            if l.startswith('Version 2'):
-                count += 1
-            if count > numrev:
-                break
-            lines.append(l)
-            l = f.readline()
-    return readme + "\n\n" + ''.join(lines).strip()
-
-
 setup(
-    long_description=mk_long_description(2),
-    long_description_content_type='text/x-rst',
     platforms='any',
     cmdclass={
         'build_ext': build_ext,

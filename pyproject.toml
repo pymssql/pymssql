@@ -25,8 +25,9 @@ version_for_pypi_wheels = "1.6.7"
 
 [project]
 name =  "pymssql"
-dynamic =  ["version", "readme"]
+dynamic =  ["version"]
 description = 'DB-API interface to Microsoft SQL Server for Python. (new Cython-based version)'
+readme = "README.md"
 license = "LGPL-2.1-or-later"
 license-files = ["LICENSE"]
 authors = [{name = "Damien Churchill", email = "damoxc@gmail.com"}]
