@@ -183,11 +183,106 @@ frees you from having to explicitly close cursors and connections.
     The context manager personality of connections and cursor is a pymssql
     extension to the DB-API.
 
+Server-side parameters
+======================
+
+.. versionadded:: 2.5.1
+
+By default pymssql quotes the parameters of a query and puts them into the SQL text. With
+``server_side_params=True`` it sends them separately, through the system procedure
+``sp_executesql``. The server then never reads a value as SQL::
+
+    conn = pymssql.connect(server, user, password, database, server_side_params=True)
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM persons WHERE salesrep = %s', ('John Doe',))
+
+It applies to ``execute()`` and ``executemany()``. The placeholders stay the same. The
+server can also reuse the plan of a query that is run again with other values. A query
+without placeholders is sent as before.
+
+The option needs TDS 7.2 or later. It can be changed for some queries only::
+
+    conn.server_side_params = False
+    cursor.execute('CREATE TABLE #found (id INT DEFAULT %d)', (0,))
+    conn.server_side_params = True
+
+Some queries behave differently with the option on:
+
+* A temporary table created by a query with parameters is dropped when the query ends,
+  and a ``SET`` option set by it is restored. Create the table in a query without
+  parameters. ``USE`` stays in effect.
+* A query with parameters that begins a transaction without ending it, or ends one that
+  was begun before, fails with error 266. Use ``commit()``, ``rollback()`` or a query
+  without parameters.
+* Parameters are allowed only where SQL Server accepts a variable. ``CREATE TABLE``,
+  ``KILL``, a column number in ``ORDER BY`` and ``TOP`` without parentheses do not accept
+  one. Write ``TOP (%d)``. The arguments of XML methods such as ``.value()`` must be
+  literals, so a placeholder there gives error 8172.
+* Every placeholder is a parameter of its own, so an expression that occurs twice is not
+  the same expression for the server. This gives error 8120::
+
+    cursor.execute('SELECT a + %s FROM t GROUP BY a + %s', (1, 1))
+
+  Use one named placeholder twice instead::
+
+    cursor.execute('SELECT a + %(n)s FROM t GROUP BY a + %(n)s', {'n': 1})
+
+  The same applies to ``SELECT DISTINCT`` with the expression in ``ORDER BY``, which gives
+  error 145.
+
+* A ``float`` is sent as an SQL ``FLOAT``, not as a decimal number. ``SELECT %s`` returns
+  a ``float`` instead of a ``Decimal``, the operator ``%`` fails with error 402, and
+  storing the value in a ``DECIMAL`` or text column can round it differently: ``1.005``
+  becomes ``1.00`` instead of ``1.01`` in a ``DECIMAL(10,2)`` column. Pass a ``Decimal``
+  where the exact value matters.
+* A ``Decimal`` without a fraction is a ``DECIMAL``, not an ``INT``. This matters for a
+  division, for example.
+* A query can have at most 2098 parameters, or 2097 if it contains ``INSERT`` or
+  ``MERGE``. Every value of a list for ``IN`` is a parameter. ``executemany()`` splits its
+  batches to stay within the limit. ``NULL`` and empty values do not count.
+* The names ``@__p1``, ``@__p2`` and so on, and ``@__id``, are reserved. Do not declare
+  variables with these names.
+* The server keeps a plan for each combination of parameter types. The type of a
+  ``Decimal`` depends on its number of digits, so such a query can have several plans.
+  ``None`` and empty values are part of the SQL text, so rows that have them in different
+  places need separate plans too.
+* After :meth:`!execute_non_query` of :mod:`_mssql` with several statements,
+  ``rows_affected`` differs. After two ``UPDATE`` statements it is the count of the last
+  one, not of the first. After an ``UPDATE`` followed by a ``SELECT`` it is -1.
+
+Use ``cursor.lastrowid`` to get the identity value of an inserted row, or
+``OUTPUT inserted.id`` in the ``INSERT``.
+
+.. warning::
+
+    ``SELECT SCOPE_IDENTITY()`` in a query of its own does not see an ``INSERT`` with
+    server-side parameters. It returns ``NULL`` or, without any error, the value of an
+    earlier ``INSERT``. Read it in the same query as the ``INSERT``. ``@@ROWCOUNT`` in the
+    next query is wrong as well.
+
+``lastrowid`` is ``None`` if the query runs ``RETURN``, or if the ``INSERT`` also returns
+rows and another query is run before they are read. ``SELECT IDENTITY(...) INTO`` does not
+change it after an ``INSERT`` with server-side parameters.
+
+With SQLAlchemy, pass the option in ``connect_args``::
+
+    engine = sqlalchemy.create_engine(url, connect_args={'server_side_params': True})
+
+* Tables with ``implicit_returning=False`` read the new key with ``SCOPE_IDENTITY()`` in a
+  query of its own, so it is missing or wrong. In SQLAlchemy 2.1, set
+  ``engine.dialect.scope_identity_must_be_embedded = True``. In 2.0, pass
+  ``use_scope_identity=False`` to ``create_engine()``; this reads ``@@IDENTITY``, which is
+  wrong if a trigger inserts into another table with an identity column.
+* Use the same object for an expression that occurs twice, for example in ``SELECT`` and
+  ``GROUP BY``. Two equal expressions such as ``func.coalesce(t.c.a, 'x')`` get different
+  parameters, which gives error 8120.
+
 Dates and times as query parameters
 ===================================
 
 ``execute()`` does not send a date or time to the server as a typed value. It writes
-the value into the SQL as a quoted string:
+the value into the SQL as a quoted string, or sends the same text as a parameter if
+``server_side_params`` is on:
 
 =================================================  ==========================================
 Python value                                       Text in the SQL

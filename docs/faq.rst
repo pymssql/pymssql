@@ -325,6 +325,27 @@ variable ``TDSVER`` overrides both: ``TDSVER=8.0`` turns on strict encryption ev
 ``encryption='off'`` and another ``tds_version``. To be sure of strict encryption, pass
 ``encryption='strict'``, which none of these settings turn off.
 
+Does pymssql protect against SQL injection?
+===========================================
+
+Pass values as parameters, never by formatting them into the SQL yourself::
+
+    cursor.execute("SELECT * FROM persons WHERE name = %s", (name,))    # right
+    cursor.execute(f"SELECT * FROM persons WHERE name = '{name}'")      # wrong
+
+By default pymssql quotes the parameters and puts them into the SQL text. With
+``server_side_params=True`` in :func:`pymssql.connect()` it sends them separately, so the
+server never reads them as SQL. See :doc:`the examples </pymssql_examples>` for what else
+this changes.
+
+Neither protects these, so do not use untrusted input for them:
+
+* The SQL text itself, including names of tables and columns. They cannot be parameters.
+* Values that a stored procedure or your query puts into SQL of its own, with ``EXEC`` or
+  ``sp_executesql``.
+* The *database* argument of :func:`pymssql.connect()` and the *table_name* argument of
+  :meth:`pymssql.Cursor.bulk_copy`.
+
 Can I use pymssql with threads?
 ===============================
 
