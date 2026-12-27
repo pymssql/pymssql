@@ -86,7 +86,8 @@ def build(args, freetds_archive):
         configure.extend(["--enable-shared", "--disable-static"])
     cmd = ' '.join(configure)
     env = os.environ.copy()
-    env.update(CFLAGS="-fPIC -Wno-incompatible-pointer-types")
+    # configure adds -O2 only if CFLAGS is not set
+    env.update(CFLAGS="-O2 -fPIC -Wno-incompatible-pointer-types")
     run(cmd, cwd=blddir, env=env)
     make = f"make -j {multiprocessing.cpu_count()}"
     run(make, cwd=blddir, env=env)
