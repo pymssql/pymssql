@@ -90,6 +90,13 @@ before-all = [
             "python3 ./dev/build.py --prefix=./deps --enable-krb5 --static-freetds"
             ]
 
+# Only the Linux x86_64 jobs have a SQL Server. Run the tests again with
+# server_side_params=True there.
+[[tool.cibuildwheel.overrides]]
+select = "*linux_x86_64"
+inherit.test-command = "append"
+test-command = "PYMSSQL_TEST_SERVER_SIDE_PARAMS=1 pytest -n auto --durations=15 {project}/tests"
+
 [tool.cibuildwheel.macos]
 environment = { PYMSSQL_FREETDS = "./deps", LD_LIBRARY_PATH = "./deps/lib" }
 # FreeTDS uses the system iconv (/usr/lib/libiconv), so Homebrew libiconv is not
