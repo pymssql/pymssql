@@ -24,6 +24,9 @@ General
 
 - Document that ``tds_version='8.0'`` means TDS 7.1 without ``encryption='strict'``.
 
+- Reading ``Cursor.lastrowid`` of a closed cursor raises ``InterfaceError``. It used to
+  crash the interpreter. With a closed connection it used to raise ``AttributeError``.
+
 - Fix ``encryption='default'``, which failed with "DBSETLENCRYPTION() failed" since
   2.4.3. It means the same as ``None``: ``freetds.conf`` or the FreeTDS default applies.
 

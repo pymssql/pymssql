@@ -348,6 +348,12 @@ class Cursor(Generic[_Row]):
         returned by the ``INSERT`` are read.
 
         A pymssql extension to the DB-API 2.0.
+
+        Raises:
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+            OperationalError: The server reported an error. Reading the value can
+                read the remaining results of the query.
         """
         ...
 
