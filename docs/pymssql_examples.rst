@@ -237,6 +237,8 @@ Some queries behave differently with the option on:
   where the exact value matters.
 * A ``Decimal`` without a fraction is a ``DECIMAL``, not an ``INT``. This matters for a
   division, for example.
+* A ``Decimal`` with more than 38 digits raises :exc:`ValueError` instead of error 1007
+  from the server. ``Decimal(0.1)`` has 55 digits; use ``Decimal('0.1')`` or round it.
 * A query can have at most 2098 parameters, or 2097 if it contains ``INSERT`` or
   ``MERGE``. Every value of a list for ``IN`` is a parameter. ``executemany()`` splits its
   batches to stay within the limit. ``NULL`` and empty values do not count.

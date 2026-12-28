@@ -162,6 +162,17 @@ def test_whole_decimal_is_not_an_int(cursor, text_cursor):
     assert scalar(cursor, "SELECT %s / 2", (Decimal("5"),)) == Decimal("2.5")
 
 
+@pytest.mark.parametrize("value", [Decimal(0.1), Decimal(1.1)])
+def test_decimal_with_too_many_digits(cursor, value):
+    """The server would round the first and reject the second with error 8114."""
+    cursor.execute("CREATE TABLE #v (v decimal(38,37))")
+    with pytest.raises(ValueError, match="38"):
+        cursor.execute("INSERT INTO #v VALUES (%s)", (value,))
+    with pytest.raises(ValueError, match="38"):
+        cursor.executemany("INSERT INTO #v VALUES (%s)", [(1,), (value,)], batch_size=10)
+    assert scalar(cursor, "SELECT COUNT(*) FROM #v") == 0
+
+
 @pytest.mark.parametrize("charset, value", [("cp1252", "\xe9\u20ac"), ("cp932", "\u30bd\u8868")])
 def test_charset(charset, value):
     with _connection(True, charset=charset) as connection:
