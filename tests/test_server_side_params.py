@@ -527,6 +527,47 @@ def test_lastrowid_output_clause(identity_table, cursor):
     assert cursor.lastrowid == 7
 
 
+@pytest.mark.parametrize("fetch", ["fetchone", "fetchall"])
+@pytest.mark.parametrize("then", ["commit", "execute", "executemany", "callproc"])
+def test_lastrowid_output_clause_after_another_request(fetch, then):
+    """The server sends the id after the rows, so it is read before the next request."""
+    with _connection(True, autocommit=False) as connection:
+        cur = connection.cursor()
+        cur.execute("CREATE TABLE #i (id int IDENTITY(7, 1), v int)")
+        cur.execute("INSERT INTO #i (v) OUTPUT inserted.id VALUES (%s)", (1,))
+        assert getattr(cur, fetch)() in ((7,), [(7,)])
+        if then == "commit":
+            connection.commit()
+        elif then == "execute":
+            cur.execute("SELECT 1")
+        elif then == "executemany":
+            cur.executemany("SELECT %s", [(1,), (2,)], batch_size=2)
+        else:
+            cur.callproc("sp_executesql", ("SELECT 1",))
+        assert cur.lastrowid == 7
+
+
+def test_lastrowid_unread_error_does_not_reach_the_next_query(identity_table, cursor):
+    cursor.execute("INSERT INTO #i (v) OUTPUT inserted.id VALUES (%s); SELECT 1 / 0", (1,))
+    assert cursor.fetchall() == [(7,)]
+    cursor.callproc("sp_executesql", ("SELECT 5",))
+    assert cursor.fetchall() == [(5,)]
+
+
+@pytest.mark.slow
+def test_lastrowid_timeout_before_the_next_query():
+    with _connection(True, timeout=1) as connection:
+        cur = connection.cursor()
+        cur.execute("CREATE TABLE #i (id int IDENTITY(7, 1), v int)")
+        # NOWAIT makes the server send the row before it waits.
+        cur.execute("INSERT INTO #i (v) OUTPUT inserted.id VALUES (%s);"
+                    "RAISERROR('', 0, 1) WITH NOWAIT; WAITFOR DELAY '00:00:05'", (1,))
+        assert cur.fetchone() == (7,)
+        with pytest.raises(pymssql.OperationalError):
+            cur.execute("SELECT 1")
+        assert not connection._conn.connected
+
+
 def test_lastrowid_query_that_ends_in_a_comment(identity_table, cursor):
     cursor.execute("INSERT INTO #i (v) VALUES (%s) -- comment", (1,))
     assert cursor.lastrowid == 7
@@ -729,6 +770,20 @@ def test_executemany_results_of_the_last_batch(cursor):
     [((1,),), (tuple(range(2099)),)],
 ])
 def test_executemany_with_too_many_parameters_in_a_row(cursor, rows):
-    with pytest.raises(_mssql.MSSQLDriverException, match="2099"):
+    with pytest.raises(pymssql.InterfaceError, match="2099"):
         cursor.executemany("SELECT 1 WHERE 1 IN %s", rows, batch_size=10)
     assert scalar(cursor, "SELECT %s", (1,)) == 1
+
+
+def test_executemany_binds_each_row_once(cursor):
+    """A row that starts a new batch because the last one is full is not bound twice."""
+    reads = []
+
+    class Row(tuple):
+        def __getitem__(self, index):
+            reads.append(tuple(self))
+            return tuple.__getitem__(self, index)
+
+    cursor.executemany("SELECT %s", [Row((n,)) for n in range(7)], batch_size=2)
+    assert reads == [(n,) for n in range(7)]
+    assert cursor.fetchall() == [(6,)]

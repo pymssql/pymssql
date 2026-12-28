@@ -457,7 +457,7 @@ cdef extern from "sqlfront.h":
     #
     #   Returns:
     #     number of columns in the result set row.
-    int dbnumcols(DBPROCESS *)
+    int dbnumcols(DBPROCESS *) nogil
 
     # Form a connection with the server.
     #
