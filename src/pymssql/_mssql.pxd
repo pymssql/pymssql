@@ -79,6 +79,7 @@ cdef class MSSQLConnection:
     cdef run_with_params(self, bytes statement, list declarations, list values)
     cdef _executemany_params(self, query_string, seq_of_parameters, batch_size)
     cdef format_sql_command(self, format, params=?)
+    cdef receive_identity(self)
     cdef save_identity(self)
     cdef get_result(self)
     cdef get_row(self, int, int)

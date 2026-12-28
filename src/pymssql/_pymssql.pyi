@@ -566,7 +566,8 @@ class Cursor(Generic[_Row]):
                 affected rows; otherwise :attr:`rowcount` is -1.
 
         Raises:
-            InterfaceError: The cursor or its connection is closed.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
             _mssql.MSSQLDatabaseException: The server reported an error and
                 *batch_size* is not 1. With *batch_size* 1 the exceptions of
                 :meth:`execute` are raised.

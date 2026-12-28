@@ -1571,6 +1571,7 @@ cdef class MSSQLConnection:
         cdef RETCODE rtc
 
         assert_connected(self)
+        self.receive_identity()
         clr_err(self)
 
         rtc = db_cancel(self)
@@ -2389,6 +2390,7 @@ cdef class MSSQLConnection:
             return statement, row_declarations, row_values, used, row_size
 
         def send():
+            nonlocal statements, declarations, values, size, replaced
             statement = _BATCH_SEPARATOR.join(statements)
             if PYMSSQL_DEBUG == 1:
                 print(f"_mssql.MSSQLConnection._executemany_params(): {len(statements)} rows, "
@@ -2402,16 +2404,17 @@ cdef class MSSQLConnection:
             else:
                 self.format_and_run_query(statement, NoParams, True)
             self.get_result()
+            statements, declarations, values, size, replaced = [], [], [], overhead, 0
 
         for params in seq_of_parameters:
+            if statements and len(statements) >= batch_size:
+                send()
             row = bind(params)
             # One parameter less than the limit, for the id of an INSERT. A single row
             # above a limit is sent alone: run_with_params() or the server rejects it.
-            if statements and (len(statements) >= batch_size
-                               or len(values) + len(row[2]) > MAX_QUERY_PARAMS - 1
+            if statements and (len(values) + len(row[2]) > MAX_QUERY_PARAMS - 1
                                or size + row[4] >= self._max_query_size):
                 send()
-                statements, declarations, values, size, replaced = [], [], [], overhead, 0
                 row = bind(params)  # numbered from 1
             statements.append(row[0])
             declarations += row[1]
@@ -2474,6 +2477,31 @@ cdef class MSSQLConnection:
         assert_connected(self)
         clr_err(self)
         return MSSQLRowIterator(self, row_format)
+
+    cdef receive_identity(self):
+        """
+        Get the id of an INSERT sent by run_with_params() before its results are
+        cancelled. The server sends it after all results, so an application that has
+        read all rows has not received it yet. Unread rows are not skipped, as there
+        can be many: the id is then lost.
+        """
+        cdef RETCODE rtc
+        if not self._identity_pending or self._identity_request != self.request_count:
+            return
+        clr_err(self)
+        with nogil:
+            rtc = dbnextrow(self.dbproc)
+            while rtc == NO_MORE_ROWS:
+                rtc = dbresults(self.dbproc)
+                if rtc == SUCCEED:
+                    rtc = dbnextrow(self.dbproc) if dbnumcols(self.dbproc) > 0 else NO_MORE_ROWS
+        if not self._connected:
+            # E.g. after a timeout.
+            raise_MSSQLDatabaseException(self)
+        # Like cancel(), ignore errors in results that the application did not read.
+        clr_err(self)
+        if rtc == NO_MORE_RESULTS:
+            self.save_identity()
 
     cdef save_identity(self):
         """
@@ -3106,6 +3134,7 @@ cdef class MSSQLStoredProcedure:
 
         # Cancel any pending results as this throws a server error
         # otherwise.
+        self.conn.receive_identity()
         db_cancel(self.conn)
 
         # Send the RPC request

@@ -27,6 +27,9 @@ General
 - Reading ``Cursor.lastrowid`` of a closed cursor raises ``InterfaceError``. It used to
   crash the interpreter. With a closed connection it used to raise ``AttributeError``.
 
+- ``Cursor.executemany()`` raises ``InterfaceError`` if the driver fails, as ``execute()``
+  does. It used to raise ``_mssql.MSSQLDriverException`` unless *batch_size* was 1.
+
 - Fix ``encryption='default'``, which failed with "DBSETLENCRYPTION() failed" since
   2.4.3. It means the same as ``None``: ``freetds.conf`` or the FreeTDS default applies.
 

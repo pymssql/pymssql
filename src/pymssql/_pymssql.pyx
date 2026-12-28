@@ -976,7 +976,8 @@ cdef class Cursor:
                 affected rows; otherwise :attr:`rowcount` is -1.
 
         Raises:
-            InterfaceError: The cursor or its connection is closed.
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
             _mssql.MSSQLDatabaseException: The server reported an error and
                 *batch_size* is not 1. With *batch_size* 1 the exceptions of
                 :meth:`execute` are raised.
@@ -995,8 +996,11 @@ cdef class Cursor:
                 rownumber += self._rownumber
             self._rownumber = rownumber
         else:
-            self._source._conn.executemany(operation, seq_of_parameters, batch_size)
-            self.description = self._source._conn.get_header()
+            try:
+                self._source._conn.executemany(operation, seq_of_parameters, batch_size)
+                self.description = self._source._conn.get_header()
+            except _mssql.MSSQLDriverException, e:
+                raise InterfaceError, e.args[0]
 
     def nextset(self):
         """Skip to the next result set.
