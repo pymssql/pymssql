@@ -320,8 +320,10 @@ for example ``/etc/ssl/certs/ca-certificates.crt`` on Debian.
 The parameter ``tds_version='8.0'`` alone does not turn on strict encryption; it means
 TDS 7.1. But ``tds version = 8.0`` in ``freetds.conf`` does, even with
 ``encryption='off'``, unless the parameter ``tds_version`` is given. The parameter
-overrides ``freetds.conf``, so the connection is then not strict. To be sure of strict
-encryption, pass ``encryption='strict'``.
+overrides ``freetds.conf``, so the connection is then not strict. The environment
+variable ``TDSVER`` overrides both: ``TDSVER=8.0`` turns on strict encryption even with
+``encryption='off'`` and another ``tds_version``. To be sure of strict encryption, pass
+``encryption='strict'``, which none of these settings turn off.
 
 Can I use pymssql with threads?
 ===============================
