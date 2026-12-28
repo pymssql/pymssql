@@ -203,8 +203,10 @@ without placeholders is sent as before.
 The option needs TDS 7.2 or later. It can be changed for some queries only::
 
     conn.server_side_params = False
-    cursor.execute('CREATE TABLE #found (id INT DEFAULT %d)', (0,))
-    conn.server_side_params = True
+    try:
+        cursor.execute('CREATE TABLE #found (id INT DEFAULT %d)', (0,))
+    finally:
+        conn.server_side_params = True
 
 Some queries behave differently with the option on:
 
