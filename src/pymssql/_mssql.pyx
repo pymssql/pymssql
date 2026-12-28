@@ -83,8 +83,10 @@ cdef int _ROW_FORMAT_DICT = ROW_FORMAT_DICT
 # copied values reach this many bytes.
 cdef enum: BLOCK_ROWS = 256
 cdef enum: BLOCK_BYTES = 1048576
-# A longer value is not copied: it is converted from the row buffer of DB-Library.
-cdef enum: MAX_COPIED_VALUE = 65536
+# A longer value is not copied: it is converted from the row buffer of DB-Library and
+# ends the block. From about 32 KB on, copying costs more time than it saves, even when
+# several threads fetch.
+cdef enum: MAX_COPIED_VALUE = 16384
 
 from collections.abc import Iterable
 
@@ -3910,14 +3912,14 @@ cdef bytes _format_bytes(toformat, charset):
         raise exceptions.ProgrammingError(f"Query should be string or bytes, got {type(toformat)}")
     return toformat
 
-cdef tuple _render_params(bytes toformat, params, resolve, charset):
+cdef tuple _render_params(bytes toformat, params, quoted, resolve, charset):
     """
     Replace the placeholders of a query. This is the only placeholder parser: both
     client-side quoting and server-side parameters use it.
 
-    resolve(key) returns the bytes that replace a placeholder; key is the key of the
-    dict, or the 0-based position. Returns the query and the number of placeholders
-    replaced.
+    quoted[key] is what replaces a placeholder; key is the key of the dict, or the
+    0-based position. If quoted is None, resolve(key) returns it instead. A call for
+    every value is slower. Returns the query and the number of placeholders replaced.
     """
     # Copy the query piece by piece, so that the values are not searched again.
     cdef list parts = []
@@ -3958,12 +3960,12 @@ cdef tuple _render_params(bytes toformat, params, resolve, charset):
             if param_key not in params:
                 raise ValueError('params dictionary did not contain value for placeholder: %s' % param_key)
             used_keys.add(param_key)
-            param_val = resolve(param_key)
+            param_val = resolve(param_key) if quoted is None else quoted[param_key]
         else:
             """ position based substitution """
             if used >= available:
                 raise ValueError('more placeholders in sql than params available')
-            param_val = resolve(used)
+            param_val = resolve(used) if quoted is None else quoted[used]
         used += 1
         before = _query_bytes(source[pos:match.start()], charset)
         parts.append(before)
@@ -4002,7 +4004,7 @@ cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset=
         return query
     # Quote all values first, so that an unsupported one always raises.
     quoted = _quote_data(params, use_datetime2, charset)
-    return _render_params(query, params, quoted.__getitem__, charset)[0]
+    return _render_params(query, params, quoted, None, charset)[0]
 
 ##############################
 ## Server-Side Parameters   ##
@@ -4188,7 +4190,8 @@ cdef tuple _bind_params(toformat, params, use_datetime2, charset, int first):
                 tokens[key] = b' ' + bind_one(value) + b' '
         return tokens[key]
 
-    statement, used = _render_params(_format_bytes(toformat, charset), params, resolve, charset)
+    statement, used = _render_params(
+        _format_bytes(toformat, charset), params, None, resolve, charset)
     if PYMSSQL_DEBUG == 1:
         print(f"_mssql._bind_params(): {used} placeholders, {len(values)} parameters",
               file=sys.stderr)

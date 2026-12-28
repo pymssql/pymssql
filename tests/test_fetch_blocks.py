@@ -14,7 +14,7 @@ from .helpers import pymssqlconn, rss_kib
 pytestmark = pytest.mark.mssql_server_required
 
 BLOCK_ROWS = 256  # As in _mssql.pyx.
-MAX_COPIED_VALUE = 65536  # As in _mssql.pyx.
+MAX_COPIED_VALUE = 16384  # As in _mssql.pyx.
 AROUND_BLOCKS = [0, 1, BLOCK_ROWS - 1, BLOCK_ROWS, BLOCK_ROWS + 1, 2 * BLOCK_ROWS,
                  2 * BLOCK_ROWS + 1]
 
