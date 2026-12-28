@@ -548,8 +548,9 @@ class Cursor(Generic[_Row]):
         string reach :attr:`_mssql.MSSQLConnection.max_query_size` (by default the
         server's batch limit for the connection's packet size).
 
-        If :attr:`Connection.server_side_params` is true, the size includes the
-        values, and a batch has at most 2097 parameters.
+        If :attr:`Connection.server_side_params` is true, the values are not put into
+        the string. The size then includes the values and the declarations of the
+        parameters, and a batch has at most 2097 parameters.
 
         If *operation* is a ``SELECT`` query, all results except the result of the
         last batch are discarded.

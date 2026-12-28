@@ -1157,10 +1157,13 @@ cdef class MSSQLConnection:
 
         :meth:`executemany` sends a batch earlier if adding the next query would
         make it reach this size; the size is that of the formatted SQL in the
-        client character set. After connecting it is the server's batch limit
-        for the negotiated packet size, ``(65535 * (packet size - 8) - 22) / 2``
-        characters (133,953,529 for 4096-byte packets); 127 MiB before
-        connecting or if the packet size is unknown. Read/write.
+        client character set. If :attr:`server_side_params` is true, it is that of
+        the SQL, the declarations of the parameters and their values.
+
+        After connecting it is the server's batch limit for the negotiated packet
+        size, ``(65535 * (packet size - 8) - 22) / 2`` characters (133,953,529 for
+        4096-byte packets); 127 MiB before connecting or if the packet size is
+        unknown. Read/write.
         """
         def __get__(self):
             return self._max_query_size
@@ -2308,6 +2311,10 @@ cdef class MSSQLConnection:
         *batch_size* at a time. A batch is sent earlier if adding the next query
         would make it reach :attr:`max_query_size`. The results of each batch are
         read and discarded, except those of the last batch.
+
+        If :attr:`server_side_params` is true, the values are not put into the
+        queries. Each batch is then one call of ``sp_executesql`` and has at most
+        2097 parameters.
 
         Args:
             query_string (str): The SQL to execute; see :meth:`execute_query` for
