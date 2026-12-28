@@ -79,6 +79,13 @@ ROW_FORMAT_DICT = 2
 cdef int _ROW_FORMAT_TUPLE = ROW_FORMAT_TUPLE
 cdef int _ROW_FORMAT_DICT = ROW_FORMAT_DICT
 
+# fetch_rows() reads rows in blocks. A block ends after this many rows, or when the
+# copied values reach this many bytes.
+cdef enum: BLOCK_ROWS = 256
+cdef enum: BLOCK_BYTES = 1048576
+# A longer value is not copied: it is converted from the row buffer of DB-Library.
+cdef enum: MAX_COPIED_VALUE = 65536
+
 from collections.abc import Iterable
 
 import inspect
@@ -117,11 +124,15 @@ from libc.string cimport strlen, strncpy, memcpy, memset
 
 cimport cython
 from cpython cimport bool
-from cpython.datetime cimport PyDate_Check, import_datetime
-from cpython.mem cimport PyMem_Calloc, PyMem_Malloc, PyMem_Free
+from cpython.datetime cimport (
+    PyDate_Check, date_new, datetime_new, import_datetime, time_new)
+from cpython.mem cimport (
+    PyMem_Calloc, PyMem_Free, PyMem_Malloc, PyMem_RawFree, PyMem_RawMalloc,
+    PyMem_RawRealloc)
 from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
 from cpython.tuple cimport PyTuple_New, PyTuple_SetItem
+from cpython.unicode cimport PyUnicode_FromString
 
 cdef extern from "version.h":
     const char *PYMSSQL_VERSION
@@ -199,6 +210,9 @@ cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
 
 import_datetime()
+
+# Looked up once, as it is called for every decimal value.
+cdef object _Decimal = decimal.Decimal
 
 # Column types that BCP takes as UTF-16 text: always, and before TDS 7.3, where
 # SQL Server exposes the newer date and time types to BCP as NVARCHAR.
@@ -843,6 +857,8 @@ cdef RETCODE db_cancel(MSSQLConnection conn):
     if conn.dbproc == NULL:
         return SUCCEED
 
+    # Cancelling reads the rest of the response, with the errors in it.
+    conn.restore_error()
     with nogil:
         rtc = dbcancel(conn.dbproc);
 
@@ -871,6 +887,110 @@ cdef class MSSQLRowIterator:
         assert_connected(self.conn)
         clr_err(self.conn)
         return self.conn.fetch_next_row(1, self.row_format)
+
+##########################
+## Block of Result Rows ##
+##########################
+cdef class _RowBlock:
+    """Copies of rows, made without the GIL and converted to Python objects later."""
+
+    def __cinit__(self, Py_ssize_t max_rows, int num_columns):
+        self.num_columns = num_columns
+        self.max_rows = max_rows
+        self.rtc = REG_ROW
+        self.capacity = 4096
+        self.cells = <_Cell *>PyMem_RawMalloc(max_rows * num_columns * sizeof(_Cell))
+        self.values = <char *>PyMem_RawMalloc(self.capacity)
+        if self.cells == NULL or self.values == NULL:
+            raise MemoryError()
+
+    def __dealloc__(self):
+        PyMem_RawFree(self.cells)
+        PyMem_RawFree(self.values)
+
+    cdef void read(self, MSSQLConnection conn, Py_ssize_t max_rows) noexcept nogil:
+        """
+        Read up to max_rows rows and store the last return code of dbnextrow(). It is
+        REG_ROW unless something other than a regular row follows the rows read.
+        """
+        cdef DBPROCESS *dbproc = conn.dbproc
+        cdef _Cell *cell = self.cells
+        cdef BYTE *data
+        cdef char *values
+        cdef size_t used = 0, needed
+        cdef int col
+        cdef bint last = False
+
+        self.num_rows = 0
+        self.next_row = 0
+        while self.num_rows < max_rows and used < BLOCK_BYTES and not last:
+            self.rtc = dbnextrow(dbproc)
+            if self.rtc != REG_ROW:
+                break
+            # An error arrived together with the row.
+            last = conn.last_msg_severity != 0
+            for col in range(1, self.num_columns + 1):
+                data = dbdata(dbproc, col)
+                cell.type = dbcoltype(dbproc, col)
+                cell.length = dbdatlen(dbproc, col)
+                cell.is_null = data == NULL
+                cell.in_place = NULL
+                cell.offset = used
+                if data != NULL:
+                    # Aligned for every type.
+                    needed = used + ((<size_t>cell.length + 15) & ~(<size_t>15))
+                    if needed > self.capacity and cell.length <= MAX_COPIED_VALUE:
+                        values = <char *>PyMem_RawRealloc(self.values, needed * 2)
+                        if values != NULL:
+                            self.values = values
+                            self.capacity = needed * 2
+                    if needed > self.capacity or cell.length > MAX_COPIED_VALUE:
+                        # Not copied: too long or no memory. It stays valid until the
+                        # next dbnextrow().
+                        cell.in_place = data
+                        last = True
+                    else:
+                        memcpy(self.values + used, data, cell.length)
+                        used = needed
+                cell += 1
+            self.num_rows += 1
+
+    cdef convert(self, MSSQLConnection conn, int row_format, list rows, Py_ssize_t limit):
+        """
+        Append the next rows to a list until it has limit rows, unless that is negative.
+        They have the same form as from MSSQLConnection.get_row(). A row with a value
+        that cannot be converted is skipped by the next call.
+        """
+        cdef _Cell *cell = self.cells + self.next_row * self.num_columns
+        cdef BYTE *data
+        cdef int col
+        cdef tuple trecord
+        cdef dict drecord
+
+        while self.next_row < self.num_rows and (limit < 0 or len(rows) < limit):
+            self.next_row += 1
+            if row_format == _ROW_FORMAT_TUPLE:
+                trecord = PyTuple_New(self.num_columns)
+            else:
+                drecord = {}
+            for col in range(self.num_columns):
+                if cell.is_null:
+                    value = None
+                else:
+                    data = cell.in_place
+                    if data == NULL:
+                        data = <BYTE *>self.values + cell.offset
+                    value = conn.convert_db_value(data, cell.type, cell.length)
+                cell += 1
+                if row_format == _ROW_FORMAT_TUPLE:
+                    Py_INCREF(value)
+                    PyTuple_SetItem(trecord, col, value)
+                else:
+                    drecord[col] = value
+                    name = conn.column_names[col]
+                    if name:
+                        drecord[name] = value
+            rows.append(trecord if row_format == _ROW_FORMAT_TUPLE else drecord)
 
 ############################
 ## MSSQL Connection Class ##
@@ -1586,6 +1706,40 @@ cdef class MSSQLConnection:
         self.column_types = None
         self.num_columns = 0
         self.last_dbresults = 0
+        self.unread = None
+
+    cdef save_error(self):
+        """
+        Move an error that came after the unread rows to their block. Until those rows
+        are returned, it must not be raised by anything else that uses the connection.
+        """
+        if self.unread is None or self.last_msg_severity == 0:
+            return
+        log("_mssql.MSSQLConnection.save_error()")
+        self.unread.error = (
+            self.last_msg_no, self.last_msg_severity, self.last_msg_state,
+            self.last_msg_line, <bytes>self.last_msg_str, <bytes>self.last_msg_srv,
+            <bytes>self.last_msg_proc, self.messages)
+        clr_err(self)
+
+    cdef void restore_error(self):
+        """Move the error back, as if it arrived now."""
+        cdef bytes text, server, procedure
+        if self.unread is None or self.unread.error is None:
+            return
+        log("_mssql.MSSQLConnection.restore_error()")
+        number, severity, state, line, text, server, procedure, messages = self.unread.error
+        self.unread.error = None
+        self.messages = self.messages + messages
+        # Like msg_handler(), keep the most severe error.
+        if severity > self.last_msg_severity:
+            self.last_msg_no = number
+            self.last_msg_severity = severity
+            self.last_msg_state = state
+            self.last_msg_line = line
+            strncpy(self.last_msg_str, text, PYMSSQL_MSGSIZE)
+            strncpy(self.last_msg_srv, server, PYMSSQL_MSGSIZE)
+            strncpy(self.last_msg_proc, procedure, PYMSSQL_MSGSIZE)
 
     def close(self):
         """Close the connection and free all memory it uses.
@@ -1597,6 +1751,7 @@ cdef class MSSQLConnection:
         if self == None:
             return None
 
+        self.unread = None
         clr_err(self)
 
         # Close the database connection if we have a valid dbproc pointer
@@ -1630,11 +1785,7 @@ cdef class MSSQLConnection:
         log("_mssql.MSSQLConnection.convert_db_value()")
         cdef char buf[NUMERIC_BUF_SZ] # buffer in which we store text rep of bug nums
         cdef int converted_length
-        cdef int prevPrecision
-        cdef BYTE precision
         cdef DBDATEREC2 di
-        cdef DBDATETIME dt
-        cdef DBCOL dbcol
 
         if (PYMSSQL_DEBUG == 1):
             sys.stderr.write("convert_db_value: dbtype = %d; length = %d\n" % (dbtype, length))
@@ -1661,39 +1812,30 @@ cdef class MSSQLConnection:
             return float(<double>(<DBFLT8 *>data)[0])
 
         elif dbtype in (SYBMONEY, SYBMONEY4, SYBNUMERIC, SYBDECIMAL):
-            dbcol.SizeOfStruct = sizeof(dbcol)
-
-            if dbtype in (SYBMONEY, SYBMONEY4):
-                precision = 4
-            else:
-                precision = 0
-
             converted_length = dbconvert(self.dbproc, dbtype, data, -1, SYBCHAR,
                 <BYTE *>buf, NUMERIC_BUF_SZ)
 
-            with decimal.localcontext() as ctx:
-                # Python 3 doesn't like decimal.localcontext() with prec == 0
-                ctx.prec = precision if precision > 0 else 1
-                return decimal.Decimal(_remove_locale(buf, converted_length).decode(self._charset))
+            # Decimal() is exact: it does not use the precision of the context.
+            return _Decimal(PyUnicode_FromString(_remove_locale(buf, converted_length)))
 
         elif dbtype in (SYBDATETIME4, SYBDATETIME, SYBMSDATETIME2):
             dbanydatecrack(self.dbproc, &di, dbtype, data)
-            return datetime.datetime(di.year, di.month, di.day,
-                di.hour, di.minute, di.second, di.nanosecond // 1000)
+            return datetime_new(di.year, di.month, di.day,
+                di.hour, di.minute, di.second, di.nanosecond // 1000, None)
 
         elif dbtype == SYBMSDATETIMEOFFSET:
             dbanydatecrack(self.dbproc, &di, dbtype, data)
             tz = datetime.timezone(datetime.timedelta(minutes=di.tzone))
-            return datetime.datetime(di.year, di.month, di.day,
+            return datetime_new(di.year, di.month, di.day,
                 di.hour, di.minute, di.second, di.nanosecond // 1000, tz)
 
         elif dbtype == SYBMSDATE:
             dbanydatecrack(self.dbproc, &di, dbtype, data)
-            return datetime.date(di.year, di.month, di.day)
+            return date_new(di.year, di.month, di.day)
 
         elif dbtype == SYBMSTIME:
             dbanydatecrack(self.dbproc, &di, dbtype, data)
-            return datetime.time(di.hour, di.minute, di.second, di.nanosecond // 1000)
+            return time_new(di.hour, di.minute, di.second, di.nanosecond // 1000, None)
 
         elif dbtype in (SYBVARCHAR, SYBCHAR, SYBTEXT):
             if strlen(self._charset):
@@ -2119,6 +2261,14 @@ cdef class MSSQLConnection:
         cdef RETCODE rtc
         log("_mssql.MSSQLConnection.fetch_next_row() BEGIN")
         try:
+            if self.unread is not None:
+                rows = self.fetch_rows(1, row_format)
+                if rows:
+                    return rows[0]
+                if throw:
+                    raise StopIteration
+                return None
+
             self.get_result()
 
             if self.last_dbresults == NO_MORE_RESULTS:
@@ -2145,6 +2295,73 @@ cdef class MSSQLConnection:
             return self.get_row(rtc, row_format)
         finally:
             log("_mssql.MSSQLConnection.fetch_next_row() END")
+
+    cdef list fetch_rows(self, Py_ssize_t limit, int row_format):
+        """
+        Return the next rows of the current result, at most limit, or all if it is
+        negative. Fewer rows than limit mean that the result has ended. It never reads
+        more than limit rows. If a value cannot be converted, the rows that were read
+        after it are kept in self.unread for the next call.
+
+        The rows are read in blocks. The GIL is released once per block, not once per
+        row: threads that take turns at every row spend most of the time waiting.
+        """
+        cdef list rows = []
+        cdef _RowBlock block
+        cdef RETCODE rtc
+        cdef Py_ssize_t wanted
+        log("_mssql.MSSQLConnection.fetch_rows()")
+
+        assert_connected(self)
+        clr_err(self)
+        self.get_result()
+        if self.last_dbresults == NO_MORE_RESULTS:
+            self.clear_metadata()
+            return rows
+
+        block = self.unread
+        while limit < 0 or len(rows) < limit:
+            if block is not None:
+                if block.next_row < block.num_rows:
+                    self.unread = block
+                    try:
+                        block.convert(self, row_format, rows, limit)
+                    except:
+                        self.save_error()
+                        raise
+                    continue
+
+                # What followed the rows of the block, e.g. an error, comes after them.
+                self.restore_error()
+                self.unread = None
+                rtc = block.rtc
+                block.rtc = REG_ROW
+                if rtc != REG_ROW or self.last_msg_severity:
+                    check_cancel_and_raise(rtc, self)
+                if rtc == NO_MORE_ROWS:
+                    self.clear_metadata()
+                    # 'rows_affected' is nonzero only after all records are read
+                    self._rows_affected = dbcount(self.dbproc)
+                    return rows
+                if rtc != REG_ROW:
+                    # A row of a COMPUTE clause: it has columns of its own.
+                    rows.append(self.get_row(rtc, row_format))
+                    continue
+
+            wanted = BLOCK_ROWS if limit < 0 else min(limit - len(rows), BLOCK_ROWS)
+            if block is None or block.max_rows < wanted:
+                block = _RowBlock(wanted, self.num_columns)
+            assert_connected(self)
+            clr_err(self)
+            with nogil:
+                block.read(self, wanted)
+        if block is not None and block.next_row == block.num_rows and block.rtc == REG_ROW:
+            self.restore_error()
+            self.unread = None
+            if self.last_msg_severity:
+                # It arrived together with the last row.
+                check_cancel_and_raise(REG_ROW, self)
+        return rows
 
     cdef input_to_client(self, value):
         """
@@ -2495,6 +2712,10 @@ cdef class MSSQLConnection:
         cdef RETCODE rtc
         if not self._identity_pending or self._identity_request != self.request_count:
             return
+        if self.unread is not None and (
+                self.unread.next_row < self.unread.num_rows or self.unread.rtc == FAIL):
+            # Rows are left, or an error ended the results.
+            return
         clr_err(self)
         with nogil:
             rtc = dbnextrow(self.dbproc)
@@ -2601,10 +2822,10 @@ cdef class MSSQLConnection:
             drecord = dict()
 
         for col in xrange(1, self.num_columns + 1):
-            with nogil:
-                data = get_data(dbproc, row_info, col)
-                col_type = get_type(dbproc, row_info, col)
-                len = get_length(dbproc, row_info, col)
+            # These only read memory. Releasing the GIL would cost more than the calls.
+            data = get_data(dbproc, row_info, col)
+            col_type = get_type(dbproc, row_info, col)
+            len = get_length(dbproc, row_info, col)
 
             if data == NULL:
                 value = None
@@ -2667,6 +2888,14 @@ cdef class MSSQLConnection:
 
         assert_connected(self)
         clr_err(self)
+
+        if self.unread is not None:
+            # Skip its rows, but not an error after them.
+            rtc = self.unread.rtc
+            self.restore_error()
+            self.unread = None
+            check_cancel_and_raise(rtc, self)
+            clr_err(self)
 
         rtc = dbnextrow(self.dbproc)
         check_cancel_and_raise(rtc, self)

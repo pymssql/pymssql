@@ -1038,7 +1038,7 @@ cdef class Cursor:
 
     cdef getrow(self):
         """
-        Helper method used by fetchone and fetchmany to fetch and handle
+        Helper method used by fetchone and __next__ to fetch and handle
         converting the row if as_dict = True.
         """
         row_format = _mssql.ROW_FORMAT_DICT if self.as_dict else _mssql.ROW_FORMAT_TUPLE
@@ -1046,6 +1046,16 @@ cdef class Cursor:
         if not self.as_dict:
             return row
         return row2dict(row)
+
+    cdef list getrows(self, Py_ssize_t limit):
+        """
+        Helper method used by fetchmany and fetchall. Returns at most limit rows,
+        or all if it is negative. Fewer rows mean that there are no more.
+        """
+        cdef _mssql.MSSQLConnection conn = self._source._conn
+        if not self.as_dict:
+            return conn.fetch_rows(limit, _mssql.ROW_FORMAT_TUPLE)
+        return [row2dict(row) for row in conn.fetch_rows(limit, _mssql.ROW_FORMAT_DICT)]
 
     def fetchone(self):
         """Fetch the next row of the current result set.
@@ -1094,6 +1104,8 @@ cdef class Cursor:
             InterfaceError: The cursor or its connection is closed, or the driver
                 failed.
         """
+        cdef Py_ssize_t limit
+
         if self.description is None:
             raise OperationalError('Statement not executed or executed statement has no resultset')
 
@@ -1101,15 +1113,14 @@ cdef class Cursor:
             size = self.arraysize
         else:
             self.arraysize = size
+        limit = size
+        if limit <= 0:
+            return []
 
         try:
-            rows = []
-            for i in xrange(size):
-                try:
-                    rows.append(self.getrow())
-                except StopIteration:
-                    self._rownumber = self._source._conn.rows_affected
-                    break
+            rows = self.getrows(limit)
+            if len(rows) < limit:
+                self._rownumber = self._source._conn.rows_affected
             return rows
         except _mssql.MSSQLDatabaseException, e:
             raise _database_error(OperationalError, e)
@@ -1134,12 +1145,7 @@ cdef class Cursor:
             raise OperationalError('Statement not executed or executed statement has no resultset')
 
         try:
-            rows = []
-            while True:
-                try:
-                    rows.append(self.getrow())
-                except StopIteration:
-                    break
+            rows = self.getrows(-1)
             self._rownumber = self._source._conn.rows_affected
             return rows
         except _mssql.MSSQLDatabaseException, e:

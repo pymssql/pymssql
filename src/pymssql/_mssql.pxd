@@ -1,5 +1,5 @@
 from cpython cimport bool
-from .sqlfront cimport DBPROCESS, BYTE
+from .sqlfront cimport DBPROCESS, BYTE, RETCODE
 
 cdef void log(char *, ...)
 cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) except *
@@ -7,6 +7,8 @@ cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) 
 cdef struct _mssql_parameter_node:
     _mssql_parameter_node *next
     BYTE                  *value
+
+cdef class _RowBlock
 
 cdef class MSSQLConnection:
 
@@ -61,12 +63,17 @@ cdef class MSSQLConnection:
     cdef list messages
     cdef tuple column_names
     cdef tuple column_types
+    # Rows that were read, but not returned because a value before them could not be
+    # converted. None most of the time.
+    cdef _RowBlock unread
 
     cdef object msghandler
     cdef bint msghandler_takes_number
 
     cpdef cancel(self)
     cdef void clear_metadata(self)
+    cdef save_error(self)
+    cdef void restore_error(self)
     cdef object convert_db_value(self, BYTE *, int, int)
     cdef int convert_python_value(self, object value, BYTE **, int*, int*) except -1
     cpdef execute_query(self, query, params=?)
@@ -74,6 +81,7 @@ cdef class MSSQLConnection:
     cpdef execute_row(self, query, params=?)
     cpdef execute_scalar(self, query, params=?)
     cdef fetch_next_row(self, int, int)
+    cdef list fetch_rows(self, Py_ssize_t limit, int row_format)
     cdef input_to_client(self, value)
     cdef format_and_run_query(self, query_string, params=?, bint encoded=?)
     cdef run_with_params(self, bytes statement, list declarations, list values)
@@ -94,6 +102,30 @@ cdef class MSSQLConnection:
     cpdef bcp_sendrow(self, object element, object column_ids, dict column_types, dict column_scales)
     cdef bcp_done(self)
 
+
+# A value of a row in a _RowBlock.
+cdef struct _Cell:
+    BYTE   *in_place  # Where a long value is; NULL if it was copied.
+    size_t offset     # Where the copy is in _RowBlock.values.
+    int    type
+    int    length
+    bint   is_null
+
+cdef class _RowBlock:
+    cdef _Cell *cells
+    cdef char *values
+    cdef size_t capacity
+    cdef Py_ssize_t num_rows
+    cdef int num_columns
+    cdef Py_ssize_t max_rows
+    cdef Py_ssize_t next_row  # The first row that was not converted yet.
+    cdef RETCODE rtc          # What dbnextrow() returned last.
+    # The error that came after the rows; see MSSQLConnection.save_error(). None if
+    # there is none, or if it is still in the connection.
+    cdef tuple error
+
+    cdef void read(self, MSSQLConnection conn, Py_ssize_t max_rows) noexcept nogil
+    cdef convert(self, MSSQLConnection conn, int row_format, list rows, Py_ssize_t limit)
 
 cdef class MSSQLRowIterator:
     cdef MSSQLConnection conn

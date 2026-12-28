@@ -33,6 +33,12 @@ General
 - Fix ``encryption='default'``, which failed with "DBSETLENCRYPTION() failed" since
   2.4.3. It means the same as ``None``: ``freetds.conf`` or the FreeTDS default applies.
 
+- ``Cursor.fetchall()`` and ``Cursor.fetchmany()`` read rows in blocks of up to 256 and
+  release the GIL once per block instead of several times per row. They are faster, and
+  several threads can fetch at the same time without waiting at every row.
+
+- Decimal, money, date and time values are converted faster.
+
 
 Version 2.5.0 - 2026-12-26 - Mikhail Terekhov
 =============================================
