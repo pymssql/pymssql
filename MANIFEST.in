@@ -1,2 +1,2 @@
 include src/pymssql/version.h
-include ChangeLog.rst
+include ChangeLog.md

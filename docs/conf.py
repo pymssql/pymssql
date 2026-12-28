@@ -42,6 +42,7 @@ extensions = [
     'sphinx.ext.napoleon',
     'sphinx.ext.todo',
     'cython_sphinx_plugin',
+    'myst_parser',
     'sphinx_rtd_theme',
     'sphinx_copybutton',
     'sphinx_toggleprompt',

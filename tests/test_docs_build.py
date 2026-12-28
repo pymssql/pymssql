@@ -13,7 +13,8 @@ import pytest
 
 sphinx = pytest.importorskip("sphinx")
 pytest.importorskip("cython_sphinx_plugin")
-for _extension in ("sphinx_rtd_theme", "sphinx_copybutton", "sphinx_toggleprompt"):
+for _extension in ("myst_parser", "sphinx_rtd_theme", "sphinx_copybutton",
+                   "sphinx_toggleprompt"):
     pytest.importorskip(_extension)
 pytest.importorskip("setuptools_scm")
 

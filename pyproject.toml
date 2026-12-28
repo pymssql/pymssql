@@ -59,7 +59,7 @@ homepage = "https://github.com/pymssql/pymssql"
 repository = "https://github.com/pymssql/pymssql"
 documentation = "http://pymssql.readthedocs.io"
 "Bug Tracker" = "https://github.com/pymssql/pymssql/issues"
-"Changelog" =  "https://github.com/pymssql/pymssql/blob/master/ChangeLog.rst"
+"Changelog" =  "https://github.com/pymssql/pymssql/blob/master/ChangeLog.md"
 
 [tool.cibuildwheel]
 build-verbosity = 1

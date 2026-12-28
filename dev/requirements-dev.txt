@@ -11,6 +11,7 @@ sphinx-rtd-theme>=3.1.1
 sphinx>=9.0.4 ; python_version >= "3.11"
 sphinx ; python_version < "3.11"
 cython-sphinx-plugin>=1.6.2 ; python_version >= "3.11"
+myst-parser>=5.0 ; python_version >= "3.11"
 sqlalchemy
 wheel>=0.36.2
 standard-distutils>3.11 ; python_version>="3.12"
