@@ -13,7 +13,7 @@ import pytest
 import pymssql
 from pymssql import _mssql
 
-from .test_connection_timeout import _TdsStub
+from .helpers import _TdsStub
 
 # A self-signed certificate for localhost and its key. It protects nothing: only the
 # server in this file uses it. Created with

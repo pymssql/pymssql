@@ -2,13 +2,14 @@
 
 import logging
 import socket
-import struct
 import threading
 import time
 
 import pytest
 import pymssql
 from pymssql import _mssql
+
+from .helpers import _TdsStub
 
 log = logging.getLogger(__name__)
 
@@ -23,118 +24,6 @@ def _restore_login_timeout():
     saved = _mssql.login_timeout
     yield
     _mssql.login_timeout = saved
-
-
-def _tds_packet(body):
-    return struct.pack(">BBHHBB", 0x04, 0x01, len(body) + 8, 0, 1, 0) + body
-
-
-def _prelogin_response():
-    options = [(0x00, b"\x0f\x00\x0b\xb8\x00\x00"), (0x01, b"\x02")]
-    header, data = b"", b""
-    offset = 5 * len(options) + 1
-    for token, payload in options:
-        header += struct.pack(">BHH", token, offset, len(payload))
-        offset += len(payload)
-        data += payload
-    return _tds_packet(header + b"\xff" + data)
-
-
-def _login_response(tds_version):
-    name = "tds-stub".encode("utf-16-le")
-    login_ack = (
-        b"\x01" + tds_version[::-1] + bytes([len(name) // 2]) + name
-        + b"\x10\x00\x00\x00"
-    )
-    env = "4096".encode("utf-16-le")
-    env_change = (
-        b"\x04" + bytes([len(env) // 2]) + env
-        + bytes([len(env) // 2]) + env
-    )
-    done = b"\xfd" + struct.pack("<HHQ", 0, 0, 0)
-    return _tds_packet(
-        b"\xad" + struct.pack("<H", len(login_ack)) + login_ack
-        + b"\xe3" + struct.pack("<H", len(env_change)) + env_change + done
-    )
-
-
-def _read_exact(sock, size):
-    data = bytearray()
-    while len(data) < size:
-        chunk = sock.recv(size - len(data))
-        if not chunk:
-            raise ConnectionError("client disconnected")
-        data.extend(chunk)
-    return bytes(data)
-
-
-class _TdsStub:
-    def __init__(self):
-        self._socket = socket.socket()
-        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._socket.bind(("127.0.0.1", 0))
-        self._socket.listen()
-        self._socket.settimeout(0.2)
-        self.port = self._socket.getsockname()[1]
-        self._stopping = threading.Event()
-        self._clients = []
-        self._clients_lock = threading.Lock()
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-
-    def __enter__(self):
-        self._thread.start()
-        return self
-
-    def __exit__(self, *args):
-        self._stopping.set()
-        self._socket.close()
-        self._thread.join(timeout=1)
-        with self._clients_lock:
-            for client in self._clients:
-                # close() alone does not end a connection that another thread
-                # is reading from; shutdown() makes the peer see EOF.
-                try:
-                    client.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                client.close()
-
-    def _serve(self):
-        while not self._stopping.is_set():
-            try:
-                client, _ = self._socket.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-            with self._clients_lock:
-                self._clients.append(client)
-            threading.Thread(
-                target=self._serve_client, args=(client,), daemon=True
-            ).start()
-
-    def _serve_client(self, client):
-        client.settimeout(15)
-        batches = 0
-        try:
-            while True:
-                header = _read_exact(client, 8)
-                packet_type = header[0]
-                length = struct.unpack(">H", header[2:4])[0]
-                body = _read_exact(client, length - 8)
-                if packet_type == 0x12:
-                    client.sendall(_prelogin_response())
-                elif packet_type == 0x10:
-                    self.login = body
-                    client.sendall(_login_response(body[4:8]))
-                elif packet_type == 0x01:
-                    batches += 1
-                    if batches == 1:
-                        done = b"\xfd" + struct.pack("<HHQ", 0x0010, 0, 0)
-                        client.sendall(_tds_packet(done))
-                    # Leave the query batch unanswered to trigger its timeout.
-        except (ConnectionError, OSError, TimeoutError):
-            return
 
 
 class _SilentServer:

@@ -9,7 +9,7 @@ Issues:
 import pymssql
 import pytest
 
-from .test_connection_timeout import _TdsStub
+from .helpers import _TdsStub
 
 
 @pytest.mark.parametrize("read_only", [False, True])
