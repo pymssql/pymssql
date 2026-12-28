@@ -3796,9 +3796,13 @@ cdef tuple _bind_decimal(value):
             # As for the literal: only a float can represent it. A value that is too
             # large even for that becomes infinite.
             return _bind_float(float(value), decimal.Decimal)
-        # The server reports the overflow.
-        precision = _MAX_DECIMAL_LITERAL_DIGITS
-        scale = min(scale, precision)
+        # The server would round the digits after the point, without an error.
+        if PYMSSQL_DEBUG == 1:
+            print(f"_mssql._bind_decimal(): rejected a Decimal with {precision} digits, "
+                  f"{scale} after the point", file=sys.stderr)
+        raise ValueError(
+            f"The Decimal has {precision} digits, but SQL Server accepts at most "
+            f"{_MAX_DECIMAL_LITERAL_DIGITS}; round it first")
     return (f'decimal({precision},{scale})'.encode('ascii'),
             _nvarchar_type(len(text)), text.encode('ascii'))
 

@@ -149,12 +149,24 @@ def test_float(value):
     ("1E-18", "decimal(18,18)", "0.000000000000000001"),
     ("9" * 38, "decimal(38,0)", "9" * 38),
     ("0." + "1" * 38, "decimal(38,38)", "0." + "1" * 38),
-    # Too long for a decimal, but not in scientific notation.
-    ("9" * 39, "decimal(38,0)", "9" * 39),
-    ("1." + "1" * 38, "decimal(38,38)", "1." + "1" * 38),
+    # Leading zeros do not count.
+    ("0" * 5 + "1" * 38, "decimal(38,0)", "1" * 38),
 ])
 def test_decimal(value, sql_type, text):
     assert bind_value(Decimal(value)) == (sql_type, NVARCHAR, text.encode())
+
+
+@pytest.mark.parametrize("value, digits", [
+    (Decimal(0.1), 55),  # the server would round it
+    (Decimal(1.1), 52),
+    (Decimal("0." + "1" * 39), 39),
+    (Decimal("1." + "1" * 38), 39),
+    (Decimal("-1." + "0" * 38), 39),
+    (Decimal("9" * 39), 39),
+])
+def test_decimal_with_too_many_digits(value, digits):
+    with pytest.raises(ValueError, match=f"Decimal has {digits} digits.* 38"):
+        bind_value(value)
 
 
 @pytest.mark.parametrize("value", ["1E+50", "-1.5E+100", "1E-50"])
