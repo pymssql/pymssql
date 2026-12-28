@@ -670,9 +670,20 @@ cdef class Cursor:
         returned by the ``INSERT`` are read.
 
         A pymssql extension to the DB-API 2.0.
+
+        Raises:
+            InterfaceError: The cursor or its connection is closed, or the driver
+                failed.
+            OperationalError: The server reported an error. Reading the value can
+                read the remaining results of the query.
         """
         def __get__(self):
-            return self.conn.conn.identity
+            try:
+                return self._source._conn.identity
+            except _mssql.MSSQLDatabaseException, e:
+                raise _database_error(OperationalError, e)
+            except _mssql.MSSQLDriverException, e:
+                raise InterfaceError, e.args[0]
 
     property rowcount:
         """int: The number of rows affected by the last operation.

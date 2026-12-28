@@ -568,6 +568,17 @@ def test_lastrowid_failed_insert(identity_table, cursor, query, number):
     assert cursor.lastrowid is None
 
 
+def test_lastrowid_error_in_a_later_result(identity_table, cursor):
+    """Reading the id reads the remaining results, which can contain an error."""
+    cursor.execute("INSERT INTO #i (v) OUTPUT inserted.id VALUES (%s); SELECT 1 / 0", (1,))
+    with pytest.raises(pymssql.OperationalError) as excinfo:
+        cursor.lastrowid
+    assert excinfo.value.number == 8134
+    assert isinstance(excinfo.value.__cause__, _mssql.MSSQLDatabaseException)
+    # The server has inserted the row and still sends its id.
+    assert cursor.lastrowid == 7
+
+
 def test_lastrowid_procedure_call_does_not_replace_it(identity_table, cursor):
     """The output value of the procedure is not taken for the id."""
     cursor.execute("CREATE PROCEDURE #p @out int OUTPUT AS SET @out = 99")
@@ -581,6 +592,20 @@ def test_lastrowid_bulk_copy(identity_table, conn, cursor):
     cursor.execute("CREATE TABLE #bulk (id int IDENTITY(100, 1), v int)")
     conn.bulk_copy("#bulk", [(1,), (2,)], column_ids=[2])
     assert cursor.lastrowid == 101
+
+
+@pytest.mark.parametrize("server_side_params", [True, False])
+@pytest.mark.parametrize("closed", ["cursor", "connection"])
+def test_lastrowid_after_close(server_side_params, closed):
+    """With a closed cursor this used to crash the interpreter."""
+    connection = _connection(server_side_params)
+    try:
+        cur = connection.cursor()
+        (cur if closed == "cursor" else connection).close()
+        with pytest.raises(pymssql.InterfaceError, match="closed"):
+            cur.lastrowid
+    finally:
+        connection.close()
 
 
 def test_lastrowid_closed_connection(identity_table, low):
