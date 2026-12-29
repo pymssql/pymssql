@@ -1,6 +1,6 @@
 # Recent Changes
 
-## Version 2.5.1 - unreleased
+## Version 2.6.0 - 2026-12-28 - Mikhail Terekhov
 
 ### General
 
@@ -57,11 +57,15 @@
   the login has selected it already, and no cancel request is sent after setting the
   default connection properties.
 
+- The Linux and macOS wheels are compiled with optimization (`-O2`). FreeTDS in these
+  wheels, and the extension modules in the Linux wheels, used to be compiled without it.
+  Thanks to Alex Glass.
+
 - Benchmarks of 2.5.0 and of this version with pymssqlbench. Fetching many rows is 2.5 to
   5.1 times as fast, and inserting 1.1 to 1.5 times. Large binary values take the same
   time. "Server-side" is this version with `server_side_params=True`:
 
-  | Benchmark                                   | 2.5.0 (ms) | 2.5.1 (ms) | Speedup | Server-side (ms) | Speedup |
+  | Benchmark                                   | 2.5.0 (ms) | 2.6.0 (ms) | Speedup | Server-side (ms) | Speedup |
   |---------------------------------------------|-----------:|-----------:|--------:|-----------------:|--------:|
   | Connect                                     |       1.59 |       1.35 |   1.18x |             1.35 |   1.18x |
   | `SELECT 1`, `fetchall()`                    |      0.150 |      0.141 |   1.06x |            0.138 |   1.09x |
