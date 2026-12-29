@@ -215,6 +215,8 @@ import_datetime()
 
 # Looked up once, as it is called for every decimal value.
 cdef object _Decimal = decimal.Decimal
+# Much faster than str.encode('utf-16le'), which looks the codec up for every value.
+cdef object _utf_16_le_encode = codecs.utf_16_le_encode
 
 # Column types that BCP takes as UTF-16 text: always, and before TDS 7.3, where
 # SQL Server exposes the newer date and time types to BCP as NVARCHAR.
@@ -2052,7 +2054,9 @@ cdef class MSSQLConnection:
             dbtype[0] = SYBCHAR
 
         if dbtype[0] in (SYBVARCHAR, SYBCHAR, SYBTEXT):
-            if not hasattr(value, 'startswith'):
+            # hasattr() is slow, and not needed for the usual types.
+            if (type(value) is not unicode and type(value) is not bytes
+                    and not hasattr(value, 'startswith')):
                 raise TypeError('value must be a string type')
 
             if strlen(self._charset) > 0 and type(value) is unicode:
@@ -3075,7 +3079,7 @@ cdef class MSSQLConnection:
                             target = column_types.get(column_id)
                             if target in UNICODE_TYPES or (self.before_tds_7_3 and target in TDS_7_3_TYPES):
                                 log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
-                                bind_value = bind_value.encode('utf-16le')
+                                bind_value = _utf_16_le_encode(bind_value)[0]
                         is_none = 0
                     self.bcp_bind(bind_value, is_none, db_type, column_id, &datas[idx])
                 rtc = bcp_sendrow(dbproc)
@@ -3502,7 +3506,7 @@ cdef int check_cancel_and_raise(RETCODE rtc, MSSQLConnection conn) except 1:
 cdef char *get_last_msg_str(MSSQLConnection conn):
     # The thread-local keeps the state object, and so its buffer, alive.
     cdef _NoConnErrorState state
-    if conn != None:
+    if conn is not None:
         return conn.last_msg_str
     state = _no_conn_state()
     return state.last_msg_str
@@ -3510,7 +3514,7 @@ cdef char *get_last_msg_str(MSSQLConnection conn):
 cdef char *get_last_msg_srv(MSSQLConnection conn):
     # The thread-local keeps the state object, and so its buffer, alive.
     cdef _NoConnErrorState state
-    if conn != None:
+    if conn is not None:
         return conn.last_msg_srv
     state = _no_conn_state()
     return state.last_msg_srv
@@ -3518,22 +3522,22 @@ cdef char *get_last_msg_srv(MSSQLConnection conn):
 cdef char *get_last_msg_proc(MSSQLConnection conn):
     # The thread-local keeps the state object, and so its buffer, alive.
     cdef _NoConnErrorState state
-    if conn != None:
+    if conn is not None:
         return conn.last_msg_proc
     state = _no_conn_state()
     return state.last_msg_proc
 
 cdef int get_last_msg_no(MSSQLConnection conn):
-    return conn.last_msg_no if conn != None else _no_conn_state().last_msg_no
+    return conn.last_msg_no if conn is not None else _no_conn_state().last_msg_no
 
 cdef int get_last_msg_severity(MSSQLConnection conn):
-    return conn.last_msg_severity if conn != None else _no_conn_state().last_msg_severity
+    return conn.last_msg_severity if conn is not None else _no_conn_state().last_msg_severity
 
 cdef int get_last_msg_state(MSSQLConnection conn):
-    return conn.last_msg_state if conn != None else _no_conn_state().last_msg_state
+    return conn.last_msg_state if conn is not None else _no_conn_state().last_msg_state
 
 cdef int get_last_msg_line(MSSQLConnection conn):
-    return conn.last_msg_line if conn != None else _no_conn_state().last_msg_line
+    return conn.last_msg_line if conn is not None else _no_conn_state().last_msg_line
 
 cdef int maybe_raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
     if get_last_msg_severity(conn) < min_error_severity:

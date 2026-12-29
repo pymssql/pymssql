@@ -855,6 +855,26 @@ def test_bulk_copy_text_charsets(text_conn, charset):
 
 
 @pytest.mark.mssql_server_required
+def test_bulk_copy_supplementary_characters(text_conn):
+    """Characters outside the Basic Multilingual Plane are sent as surrogate pairs."""
+    conn = text_conn()
+    conn.bulk_copy("#text", [(1, "a\U0001f600\u4e2d", None)])
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT n, CAST(n AS VARBINARY(20)) FROM #text")
+        text, data = cursor.fetchone()
+    assert text == "a\U0001f600\u4e2d"
+    assert data == "a\U0001f600\u4e2d".encode("utf-16-le")
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_lone_surrogate(text_conn):
+    """Text that is not valid Unicode raises an error and is not stored."""
+    conn = text_conn()
+    with pytest.raises(UnicodeEncodeError, match="surrogates not allowed"):
+        conn.bulk_copy("#text", [(1, "a\ud800", None)])
+
+
+@pytest.mark.mssql_server_required
 def test_bulk_copy_text_outside_code_page(text_conn):
     """Text that the code page of a column does not have raises an error."""
     conn = text_conn()
