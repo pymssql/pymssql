@@ -133,8 +133,9 @@ from cpython.mem cimport (
     PyMem_RawRealloc)
 from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
-from cpython.tuple cimport PyTuple_New, PyTuple_SetItem
-from cpython.unicode cimport PyUnicode_FromString
+from cpython.tuple cimport PyTuple_New, PyTuple_SET_ITEM, PyTuple_SetItem
+from cpython.unicode cimport (
+    PyUnicode_DecodeASCII, PyUnicode_DecodeUTF8, PyUnicode_FromString)
 
 cdef extern from "version.h":
     const char *PYMSSQL_VERSION
@@ -864,7 +865,7 @@ cdef int db_sqlok(DBPROCESS *dbproc) except? 0:
     return rtc
 
 cdef void clr_err(MSSQLConnection conn):
-    if conn != None:
+    if conn is not None:
         conn.last_msg_no = 0
         conn.last_msg_severity = 0
         conn.last_msg_state = 0
@@ -921,6 +922,31 @@ cdef class MSSQLRowIterator:
 ##########################
 ## Block of Result Rows ##
 ##########################
+# The bytes of the value of a DBNUMERIC for each precision; the sign comes before them.
+cdef int *_NUMERIC_BYTES = [0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 7, 7, 8, 8]
+
+cdef int _numeric_text(DBNUMERIC *number, char *buf) noexcept nogil:
+    """
+    Write a number with at most 18 digits as text to the end of a buffer of
+    NUMERIC_BUF_SZ bytes, as dbconvert() does. Return the length of the text.
+    """
+    cdef unsigned long long value = 0
+    cdef int i, digits = 0, pos = NUMERIC_BUF_SZ
+    for i in range(1, _NUMERIC_BYTES[number.precision] + 1):
+        value = (value << 8) | number.array[i]
+    while value != 0 or digits <= number.scale:
+        if digits == number.scale and digits > 0:
+            pos -= 1
+            buf[pos] = c'.'
+        pos -= 1
+        buf[pos] = <char>(c'0' + value % 10)
+        value //= 10
+        digits += 1
+    if number.array[0] == 1:
+        pos -= 1
+        buf[pos] = c'-'
+    return NUMERIC_BUF_SZ - pos
+
 cdef class _RowBlock:
     """Copies of rows, made without the GIL and converted to Python objects later."""
 
@@ -961,7 +987,11 @@ cdef class _RowBlock:
             last = conn.last_msg_severity != 0
             for col in range(1, self.num_columns + 1):
                 data = dbdata(dbproc, col)
-                cell.type = dbcoltype(dbproc, col)
+                # The type of a column is the same in all regular rows of a result.
+                if self.num_rows == 0:
+                    cell.type = dbcoltype(dbproc, col)
+                else:
+                    cell.type = (cell - self.num_columns).type
                 cell.length = dbdatlen(dbproc, col)
                 cell.is_null = data == NULL
                 cell.in_place = NULL
@@ -1014,7 +1044,7 @@ cdef class _RowBlock:
                 cell += 1
                 if row_format == _ROW_FORMAT_TUPLE:
                     Py_INCREF(value)
-                    PyTuple_SetItem(trecord, col, value)
+                    PyTuple_SET_ITEM(trecord, col, value)
                 else:
                     drecord[col] = value
                     name = conn.column_names[col]
@@ -1526,6 +1556,7 @@ cdef class MSSQLConnection:
             _charset = charset_bytes
             strncpy(self._charset, _charset, PYMSSQL_CHARSETBUFSIZE)
             self._charset[PYMSSQL_CHARSETBUFSIZE - 1] = 0
+            self._charset_is_utf8 = codecs.lookup(charset).name == 'utf-8'
             DBSETLCHARSET(login, self._charset)
 
             # FreeTDS converts the user name and password from the client
@@ -1812,7 +1843,8 @@ cdef class MSSQLConnection:
         self._connected = 0
 
     cdef object convert_db_value(self, BYTE *data, int dbtype, int length):
-        log("_mssql.MSSQLConnection.convert_db_value()")
+        if PYMSSQL_DEBUG == 1:
+            log("_mssql.MSSQLConnection.convert_db_value()")
         cdef char buf[NUMERIC_BUF_SZ] # buffer in which we store text rep of bug nums
         cdef int converted_length
         cdef DBDATEREC2 di
@@ -1821,25 +1853,32 @@ cdef class MSSQLConnection:
             sys.stderr.write("convert_db_value: dbtype = %d; length = %d\n" % (dbtype, length))
 
         if dbtype == SYBBIT:
-            return bool(<int>(<DBBIT *>data)[0])
+            return True if (<DBBIT *>data)[0] else False
 
         elif dbtype == SYBINT1:
-            return int(<int>(<DBTINYINT *>data)[0])
+            return <int>(<DBTINYINT *>data)[0]
 
         elif dbtype == SYBINT2:
-            return int(<int>(<DBSMALLINT *>data)[0])
+            return <int>(<DBSMALLINT *>data)[0]
 
         elif dbtype == SYBINT4:
-            return int(<int>(<DBINT *>data)[0])
+            return <int>(<DBINT *>data)[0]
 
         elif dbtype == SYBINT8:
-            return int(<PY_LONG_LONG>(<PY_LONG_LONG *>data)[0])
+            return (<PY_LONG_LONG *>data)[0]
 
         elif dbtype == SYBREAL:
-            return float(<float>(<DBREAL *>data)[0])
+            return <double>(<DBREAL *>data)[0]
 
         elif dbtype == SYBFLT8:
-            return float(<double>(<DBFLT8 *>data)[0])
+            return <double>(<DBFLT8 *>data)[0]
+
+        elif (dbtype in (SYBNUMERIC, SYBDECIMAL)
+                and 1 <= (<DBNUMERIC *>data).precision <= 18
+                and (<DBNUMERIC *>data).scale <= (<DBNUMERIC *>data).precision):
+            converted_length = _numeric_text(<DBNUMERIC *>data, buf)
+            return _Decimal(PyUnicode_DecodeASCII(
+                buf + NUMERIC_BUF_SZ - converted_length, converted_length, NULL))
 
         elif dbtype in (SYBMONEY, SYBMONEY4, SYBNUMERIC, SYBDECIMAL):
             converted_length = dbconvert(self.dbproc, dbtype, data, -1, SYBCHAR,
@@ -1868,6 +1907,8 @@ cdef class MSSQLConnection:
             return time_new(di.hour, di.minute, di.second, di.nanosecond // 1000, None)
 
         elif dbtype in (SYBVARCHAR, SYBCHAR, SYBTEXT):
+            if self._charset_is_utf8:
+                return PyUnicode_DecodeUTF8(<char *>data, length, NULL)
             if strlen(self._charset):
                 return (<char *>data)[:length].decode(self._charset)
             else:
@@ -2288,6 +2329,12 @@ cdef class MSSQLConnection:
             return None
 
         return self.get_row(rtc, ROW_FORMAT_TUPLE)[0]
+
+    cdef next_row(self, int row_format):
+        """Return the next row like next(self.get_iterator(row_format))."""
+        assert_connected(self)
+        clr_err(self)
+        return self.fetch_next_row(1, row_format)
 
     cdef fetch_next_row(self, int throw, int row_format):
         cdef RETCODE rtc
@@ -3611,7 +3658,7 @@ cdef int raise_MSSQLDatabaseException(MSSQLConnection conn) except 1:
 
 cdef void assert_connected(MSSQLConnection conn) except *:
     log("_mssql.assert_connected()")
-    if not conn.connected:
+    if not conn._connected:
         raise MSSQLDriverException("Not connected to any MS SQL server")
 
 cdef inline BYTE *get_data(DBPROCESS *dbproc, int row_info, int col) nogil:

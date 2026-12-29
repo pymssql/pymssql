@@ -287,7 +287,7 @@ cdef class Connection:
         :meta private:
         """
         def __get__(self):
-            if self.conn == None:
+            if self.conn is None:
                 raise InterfaceError('Connection is closed.')
             return self.conn
 
@@ -753,7 +753,7 @@ cdef class Cursor:
         :meta private:
         """
         def __get__(self):
-            if self.conn == None:
+            if self.conn is None:
                 raise InterfaceError('Cursor is closed.')
             return self.conn
 
@@ -1043,11 +1043,10 @@ cdef class Cursor:
         Helper method used by fetchone and __next__ to fetch and handle
         converting the row if as_dict = True.
         """
-        row_format = _mssql.ROW_FORMAT_DICT if self.as_dict else _mssql.ROW_FORMAT_TUPLE
-        row = next(self._source._conn.get_iterator(row_format))
+        cdef _mssql.MSSQLConnection conn = self._source._conn
         if not self.as_dict:
-            return row
-        return row2dict(row)
+            return conn.next_row(_mssql.ROW_FORMAT_TUPLE)
+        return row2dict(conn.next_row(_mssql.ROW_FORMAT_DICT))
 
     cdef list getrows(self, Py_ssize_t limit):
         """

@@ -45,7 +45,8 @@
   that is not finite or has more than 38 digits now raises `_mssql.MSSQLDriverException`
   in `bulk_copy()` and `InterfaceError` in `callproc()`.
 
-- Decimal, money, date and time values are converted faster.
+- Decimal, money, date, time and text values are converted faster, and `fetchone()` does
+  less work for each row.
 
 - `Connection.bulk_copy()` sends text to `nchar`, `nvarchar`, `ntext` and `xml` columns
   faster.

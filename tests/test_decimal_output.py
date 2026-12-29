@@ -164,3 +164,28 @@ def test_other_results_are_stored_if_one_is_not_a_number(connection):
     assert proc.parameters["@bad"] is None
     assert proc.parameters["@good"] == Decimal("1.25")
     assert connection.execute_scalar("SELECT 1") == 1
+
+
+@pytest.mark.parametrize("precision", [1, 2, 9, 10, 17, 18, 19, 38])
+def test_fetched_decimal_is_exact(cursor, precision):
+    """Decimals of up to 18 digits are read without FreeTDS, longer ones with it."""
+    for scale in {0, 1, precision // 2, precision - 1, precision}:
+        digits = "9" * (precision - scale) or "0"
+        largest = f"{digits}.{'9' * scale}" if scale else digits
+        smallest = f"0.{'0' * (scale - 1)}1" if scale else "1"
+        zero = f"0.{'0' * scale}" if scale else "0"
+        values = [largest, "-" + largest, smallest, "-" + smallest, zero]
+        columns = ", ".join(f"CAST('{value}' AS decimal({precision},{scale}))" for value in values)
+        cursor.execute(f"SELECT {columns}")
+
+        assert [str(value) for value in cursor.fetchone()] == [str(Decimal(v)) for v in values]
+
+
+def test_fetched_decimals_of_many_rows(cursor):
+    """Each row has its own sign, digits and NULLs."""
+    cursor.execute("SELECT NULLIF(CAST(n - 3 AS decimal(9,2)), 0), CAST(n * 1.5 AS decimal(30,3)) "
+                   "FROM (VALUES (1), (2), (3), (4)) v(n) ORDER BY n")
+
+    assert cursor.fetchall() == [
+        (Decimal(-2), Decimal("1.5")), (Decimal(-1), Decimal(3)),
+        (None, Decimal("4.5")), (Decimal(1), Decimal(6))]

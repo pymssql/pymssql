@@ -17,6 +17,7 @@ cdef class MSSQLConnection:
     cdef int _rows_affected
     cdef int _query_timeout
     cdef char *_charset
+    cdef bint _charset_is_utf8
     cdef int _max_query_size
     cdef bool use_datetime2
     cdef bint _server_side_params
@@ -80,6 +81,7 @@ cdef class MSSQLConnection:
     cpdef execute_non_query(self, query, params=?)
     cpdef execute_row(self, query, params=?)
     cpdef execute_scalar(self, query, params=?)
+    cdef next_row(self, int)
     cdef fetch_next_row(self, int, int)
     cdef list fetch_rows(self, Py_ssize_t limit, int row_format)
     cdef input_to_client(self, value)
