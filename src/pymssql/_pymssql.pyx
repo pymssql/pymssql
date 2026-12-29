@@ -535,6 +535,8 @@ cdef class Connection:
             ValueError: A temporal value is out of range or not a whole minute
                 for ``SMALLDATETIME``, or a row has more values than *column_ids*.
             ProgrammingError: The columns of the table cannot be determined.
+            _mssql.MSSQLDriverException: A value cannot be converted, for example a
+                ``Decimal`` that is not finite or has more than 38 digits.
             _mssql.MSSQLDatabaseException: The server rejected the data.
 
         .. versionadded:: 2.2.0

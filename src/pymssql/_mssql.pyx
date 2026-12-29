@@ -589,6 +589,32 @@ def set_wait_callback(a_callable):
 # Buffer size for large numbers
 cdef enum: NUMERIC_BUF_SZ = 45
 
+# The highest precision of a decimal in SQL Server.
+cdef enum: MAX_DECIMAL_DIGITS = 38
+
+cdef bytes _plain_decimal(value, int *scale):
+    """
+    Return the text of a Decimal without an exponent, which FreeTDS cannot read, and set
+    scale to its number of decimals. A value that SQL Server cannot store exactly raises
+    an exception.
+    """
+    cdef Py_ssize_t digits, point
+    if value.is_finite():
+        # The position of the first digit. Check it first: 1E+999999999 is a long text.
+        digits = value.adjusted() + 1
+        if not value:
+            digits = min(digits, 0)
+        if -MAX_DECIMAL_DIGITS < digits <= MAX_DECIMAL_DIGITS:
+            # Not format(): a subclass can override it.
+            text = _Decimal.__format__(value, 'f')
+            point = text.find('.')
+            scale[0] = 0 if point < 0 else len(text) - point - 1
+            if max(digits, 0) + scale[0] <= MAX_DECIMAL_DIGITS:
+                return text.encode('ascii')
+    log("_mssql._plain_decimal() value does not fit in a decimal")
+    raise MSSQLDriverException(
+        f'Decimal value must be a finite number with at most {MAX_DECIMAL_DIGITS} digits')
+
 cdef bytes ensure_bytes(s, encoding='utf-8'):
     try:
         decoded = s.decode(encoding)
@@ -1866,6 +1892,7 @@ cdef class MSSQLConnection:
         cdef char *tmp
         cdef BYTE *binValue
         cdef DBTYPEINFO decimal_type_info
+        cdef int scale = 0
 
         if (PYMSSQL_DEBUG == 1):
             sys.stderr.write("convert_python_value: value = %r; dbtype = %d" % (value, dbtype[0]))
@@ -2011,17 +2038,11 @@ cdef class MSSQLConnection:
 
 
         if dbtype[0] in (SYBNUMERIC, SYBDECIMAL):
+            bytes_value = _plain_decimal(value, &scale)
             # There seems to be no harm in setting precision higher than
             # necessary
-            decimal_type_info.precision = 33
-
-            # Figure out `scale` - number of digits after decimal point
-            decimal_type_info.scale = abs(value.as_tuple().exponent)
-
-            # Need this to prevent Cython error:
-            # "Obtaining 'BYTE *' from temporary Python value"
-            # bytes_value = bytes(str(value), encoding="ascii")
-            bytes_value = unicode(value).encode("ascii")
+            decimal_type_info.precision = MAX_DECIMAL_DIGITS
+            decimal_type_info.scale = scale
 
             decValue = <DBDECIMAL *>PyMem_Malloc(sizeof(DBDECIMAL))
             length[0] = dbconvert_ps(
@@ -2034,6 +2055,11 @@ cdef class MSSQLConnection:
                 sizeof(DBDECIMAL),
                 &decimal_type_info,
             )
+            if length[0] < 0:
+                # The memory is not set, so it must not be sent.
+                PyMem_Free(decValue)
+                log("_mssql.MSSQLConnection.convert_python_value() dbconvert_ps() failed")
+                raise MSSQLDriverException(f'Unable to convert decimal {bytes_value.decode("ascii")}')
             dbValue[0] = <BYTE *>decValue
 
             if (PYMSSQL_DEBUG == 1):

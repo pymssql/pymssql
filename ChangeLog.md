@@ -38,6 +38,13 @@
   release the GIL once per block instead of several times per row. They are faster, and
   several threads can fetch at the same time without waiting at every row.
 
+- `Connection.bulk_copy()` and `Cursor.callproc()` accept every `Decimal` that SQL Server
+  can store. A value that Python prints with an exponent, such as `Decimal('1E+3')` or
+  `Decimal('0.0000001')`, and one with 34 to 38 digits used to fail. `bulk_copy()` sent
+  undefined data for them, so it could also store a wrong number without an error. A value
+  that is not finite or has more than 38 digits now raises `_mssql.MSSQLDriverException`
+  in `bulk_copy()` and `InterfaceError` in `callproc()`.
+
 - Decimal, money, date and time values are converted faster.
 
 - `Connection.bulk_copy()` sends text to `nchar`, `nvarchar`, `ntext` and `xml` columns
