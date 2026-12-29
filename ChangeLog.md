@@ -4,6 +4,11 @@
 
 ### General
 
+- FreeTDS 1.6.5 or newer is required; `import pymssql` raises `ImportError` with an older
+  version. The wheels are not affected: they contain FreeTDS 1.6.7. With older versions
+  `Connection.bulk_copy()` corrupted the memory if a `Decimal` was copied to an integer or
+  money column, and stored non-ASCII text wrong in `char`, `varchar` and `text` columns.
+
 - Add `server_side_params` to `pymssql.connect()` and `_mssql.connect()`, and as a
   property of the connections. With `server_side_params=True`, `execute()` and
   `executemany()` send the parameters separately from the SQL text, through

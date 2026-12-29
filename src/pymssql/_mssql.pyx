@@ -4282,11 +4282,30 @@ def get_dbversion():
     """
     return dbversion().decode('ascii')
 
-cdef void init_mssql():
+# Before 1.6 bulk_copy() of a decimal to an integer or money column corrupts the memory,
+# and before 1.6.5 text for char and varchar columns is not converted to their code page.
+cdef tuple MIN_FREETDS_VERSION = (1, 6, 5)
+
+def _check_freetds_version(version):
+    """Raise ImportError if a version from get_dbversion() is too old."""
+    match = re.match(r'freetds v(\d+)\.(\d+)(?:\.(\d+))?', version)
+    if match is None:
+        log("_mssql._check_freetds_version() unknown version, not checked")
+        return
+    if tuple(int(number or 0) for number in match.groups()) < MIN_FREETDS_VERSION:
+        log("_mssql._check_freetds_version() FreeTDS is too old")
+        raise ImportError("pymssql needs FreeTDS %d.%d.%d or newer, found: %s"
+                          % (*MIN_FREETDS_VERSION, version))
+    log("_mssql._check_freetds_version() OK")
+
+cdef int init_mssql() except -1:
+    _check_freetds_version(get_dbversion())
+
     if dbinit() == FAIL:
         raise MSSQLDriverException("dbinit() failed")
 
     dberrhandle(err_handler)
     dbmsghandle(msg_handler)
+    return 0
 
 init_mssql()

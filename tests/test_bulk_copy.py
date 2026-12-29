@@ -5,6 +5,7 @@ Test bulk copy.
 
 import unittest
 import datetime
+import decimal
 import uuid
 
 import pytest
@@ -822,3 +823,53 @@ class TestDate:
     def test_none(self, conn, date_table):
         conn.bulk_copy(date_table, [(None,)], column_ids=[1])
         assert self.fetch(conn)['d'] is None
+
+
+@pytest.fixture
+def text_conn():
+    """Return a function that connects with a charset and creates #text."""
+    connections = []
+
+    def connect(charset="UTF-8"):
+        conn = pymssqlconn(charset=charset)
+        connections.append(conn)
+        conn._conn.execute_non_query(
+            "CREATE TABLE #text (id INT, n NVARCHAR(50), v VARCHAR(50) COLLATE Latin1_General_CI_AS)")
+        return conn
+
+    yield connect
+    for conn in connections:
+        conn.close()
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("charset", ["UTF-8", "CP1252", "ISO-8859-1"])
+def test_bulk_copy_text_charsets(text_conn, charset):
+    """Text is stored unchanged in Unicode and other columns, whatever the charset is."""
+    conn = text_conn(charset)
+    rows = [(1, "caf\u00e9", "caf\u00e9"), (2, "", ""), (3, None, None), (4, "x" * 50, "y" * 50)]
+    conn.bulk_copy("#text", rows)
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT id, n, v FROM #text ORDER BY id")
+        assert cursor.fetchall() == rows
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_text_outside_code_page(text_conn):
+    """Text that the code page of a column does not have raises an error."""
+    conn = text_conn()
+    with pytest.raises(_mssql.MSSQLDatabaseException):
+        conn.bulk_copy("#text", [(1, None, "\u0436")])
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("column_type", ["TINYINT", "SMALLINT", "INT", "BIGINT", "SMALLMONEY", "MONEY"])
+def test_bulk_copy_decimal_to_integer_and_money(text_conn, column_type):
+    """Decimals are stored in integer and money columns."""
+    conn = text_conn()
+    conn._conn.execute_non_query(f"CREATE TABLE #decimal (value {column_type})")
+    # FreeTDS before 1.6 writes past the end of a buffer for every value.
+    conn.bulk_copy("#decimal", [(decimal.Decimal(5),)] * 40)
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT value FROM #decimal")
+        assert cursor.fetchall() == [(5,)] * 40

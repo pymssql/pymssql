@@ -18,9 +18,11 @@ To build ``pymssql`` you should have:
   for extracting version information from ``git``.
 * `wheel <https://pypi.org/project/wheel/>`_ -
   for building python wheels.
-* `FreeTDS <https://freetds.org>`_ >= 1.5.19 including development files.
+* `FreeTDS <https://freetds.org>`_ >= 1.6.5 including development files.
   Please research your OS usual software distribution channels,
   e.g, ``freetds-dev`` or ``freetds-devel`` packages on Linux.
+  ``import pymssql`` fails with an older version. If the packages of your OS are older,
+  build FreeTDS from source.
 * `GNU gperf <https://www.gnu.org/software/gperf/>`_ -
   a perfect hash function generator, needed for FreeTDS.
   On Windows prebuild version is available from
