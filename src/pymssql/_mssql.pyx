@@ -128,10 +128,10 @@ cimport cython
 from cpython cimport bool
 from cpython.datetime cimport (
     PyDate_Check, PyDate_CheckExact, PyDateTime_Check, PyDateTime_CheckExact,
-    PyTime_CheckExact, date_day, date_month, date_new, date_year, datetime_day,
+    PyTime_Check, PyTime_CheckExact, date_day, date_month, date_new, date_year, datetime_day,
     datetime_hour, datetime_microsecond, datetime_minute, datetime_month, datetime_new,
     datetime_second, datetime_tzinfo, datetime_year, import_datetime, time_hour,
-    time_microsecond, time_minute, time_new, time_second)
+    time_microsecond, time_minute, time_new, time_second, time_tzinfo)
 from cpython.mem cimport (
     PyMem_Calloc, PyMem_Free, PyMem_Malloc, PyMem_RawFree, PyMem_RawMalloc,
     PyMem_RawRealloc)
@@ -301,16 +301,32 @@ cdef int _days_since_1900(int year, int month, int day) noexcept nogil:
     return (365 * year + year // 4 - year // 100 + year // 400
             + (153 * (month - 3) + 2) // 5 + day - 307 - 693595)
 
+cdef inline bint _is_date_or_time(object value):
+    # The checks that include subclasses are slow, and not needed for the usual types.
+    if PyDate_CheckExact(value) or PyDateTime_CheckExact(value):
+        return True
+    if (value is None or type(value) is unicode or type(value) is int
+            or type(value) is float or type(value) is _Decimal or type(value) is bytes
+            or type(value) is bool or type(value) is bytearray):
+        return False
+    return PyDate_Check(value) or PyTime_Check(value)
+
 cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) except -1:
-    """Validate a date or datetime, and pack the native value unless data is NULL."""
-    cdef bint with_time = PyDateTime_Check(value)
-    cdef int days, seconds, ticks, offset = 0
+    """Validate a date, datetime or time, and pack the native value unless data is NULL."""
+    cdef bint with_date = PyDateTime_CheckExact(value) or PyDate_Check(value)
+    cdef bint with_time = not with_date or PyDateTime_Check(value)
+    cdef int days = 0, seconds, ticks, offset = 0
     cdef DBUBIGINT time = 0
     cdef DBDATETIME *dt
     cdef DBDATETIME4 *small
     cdef DBDATETIMEALL *dta
 
-    if not with_time:
+    if not with_date:
+        if target != 'time':
+            raise TypeError(f"Column {column_id}: datetime.time requires TIME, got {target}")
+        if time_tzinfo(value) is not None:
+            raise TypeError(f"Column {column_id}: TIME requires a naive time")
+    elif not with_time:
         if target != 'date':
             raise TypeError(f"Column {column_id}: datetime.date requires DATE, got {target}")
     else:
@@ -331,7 +347,8 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
         elif delta is not None:
             raise TypeError(f"Column {column_id}: {target} requires a naive datetime")
 
-    days = _days_since_1900(date_year(value), date_month(value), date_day(value))
+    if with_date:
+        days = _days_since_1900(date_year(value), date_month(value), date_day(value))
     if target == 'smalldatetime':
         if not 0 <= days <= 65535:
             raise ValueError(f"Column {column_id}: SMALLDATETIME must be in 1900-01-01..2079-06-06")
@@ -346,7 +363,10 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
             small.minutes = value.hour * 60 + value.minute
         return SYBDATETIME4
 
-    if with_time:
+    if not with_date:
+        seconds = time_hour(value) * 3600 + time_minute(value) * 60 + time_second(value)
+        time = <DBUBIGINT>seconds * 10000000 + time_microsecond(value) * 10
+    elif with_time:
         seconds = datetime_hour(value) * 3600 + datetime_minute(value) * 60 + datetime_second(value)
         if target == 'datetime':
             if value.year < 1753:
@@ -375,21 +395,27 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
         dta.date = days
         dta.time = time
         dta.time_prec = 7 if with_time else 0
-        dta.has_date = 1
+        dta.has_date = with_date
         dta.has_time = with_time
         dta.offset = offset
         dta.has_offset = target == 'datetimeoffset'
+    if not with_date:
+        return SYBMSTIME
     if not with_time:
         return SYBMSDATE
     return SYBMSDATETIMEOFFSET if target == 'datetimeoffset' else SYBMSDATETIME2
 
 
 cdef object _bcp_iso_text(object value, int scale):
-    """Format a date or datetime checked by _bcp_temporal() for a column of this scale.
+    """Format a date, datetime or time checked by _bcp_temporal() for a column of this scale.
 
     Longer text does not fit in the column, so round to the scale like the server.
     """
     cdef int unit, rest
+    if PyTime_Check(value):
+        # On the last day, so that a time is not rounded past midnight.
+        value = datetime.datetime.combine(datetime.date.max, value)
+        return _bcp_iso_text(value, scale)[11:]
     if not isinstance(value, datetime.datetime):
         return value.isoformat()
     offset = value.utcoffset()
@@ -417,7 +443,7 @@ cdef void validate_bcp_dates(object rows, object column_ids, dict column_types) 
     cdef int column_id
     for row in rows:
         for idx, value in enumerate(row):
-            if PyDate_Check(value):
+            if _is_date_or_time(value):
                 if column_ids is not None and idx >= len(column_ids):
                     raise ValueError("Too few column IDs provided")
                 column_id = idx + 1 if column_ids is None else column_ids[idx]
@@ -3185,7 +3211,7 @@ cdef class MSSQLConnection:
                         is_none = 1
                     else:
                         bind_value = col_value
-                        if PyDate_Check(col_value):
+                        if _is_date_or_time(col_value):
                             target = column_types.get(column_id)
                             if self.before_tds_7_3 and target in TDS_7_3_TYPES:
                                 _bcp_temporal(col_value, target, column_id, NULL)

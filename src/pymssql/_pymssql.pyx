@@ -500,13 +500,14 @@ cdef class Connection:
         Use :class:`datetime.date` only for ``DATE``. Use naive datetimes for
         ``DATETIME`` (1/300-second precision), ``DATETIME2`` and ``SMALLDATETIME``
         (whole minutes only). ``DATETIMEOFFSET`` requires an aware datetime.
-        ``DATETIME2`` and ``DATETIMEOFFSET`` preserve microseconds up to the
-        column's scale. Format dates as strings yourself for character columns.
+        Use naive :class:`datetime.time` only for ``TIME``. ``DATETIME2``,
+        ``DATETIMEOFFSET`` and ``TIME`` preserve microseconds up to the column's
+        scale. Format dates and times as strings yourself for character columns.
 
         A pymssql extension to the DB-API 2.0.
 
         Warning:
-            Dates and datetimes in sequences are checked before copying.
+            Dates, datetimes and times in sequences are checked before copying.
             Iterators are checked as rows are sent. With autocommit enabled,
             an error can leave earlier batches committed. The exception
             does not report how many rows were inserted. Check the target table
@@ -531,7 +532,7 @@ cdef class Connection:
 
         Raises:
             InterfaceError: The connection is closed.
-            TypeError: A date or datetime does not match its destination type.
+            TypeError: A date, datetime or time does not match its destination type.
             ValueError: A temporal value is out of range or not a whole minute
                 for ``SMALLDATETIME``, or a row has more values than *column_ids*.
             ProgrammingError: The columns of the table cannot be determined.

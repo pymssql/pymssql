@@ -472,8 +472,8 @@ The fastest way to insert data to a SQL Server table is often to use the bulk co
     conn.bulk_copy("example", [(1, 2)] * 1000000)
     conn.commit()
 
-.. note:: ``bulk_copy`` verifies the column data type only for ``datetime.date`` and
-   ``datetime.datetime`` values. It raises ``TypeError`` if they do not match.
+.. note:: ``bulk_copy`` verifies the column data type only for ``datetime.date``,
+   ``datetime.datetime`` and ``datetime.time`` values. It raises ``TypeError`` if they do not match.
 
 For more detail on fast data loading in SQL Server, including on bulk copy, read
 `The data loading performance guide`_ from Microsoft.

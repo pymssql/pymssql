@@ -1,5 +1,12 @@
 # Recent Changes
 
+## Version 2.6.1 - unreleased
+
+### General
+
+- `Connection.bulk_copy()` accepts `datetime.time` for `TIME` columns (#1052). It raises
+  `TypeError` for other columns and for a time with a time zone.
+
 ## Version 2.6.0 - 2026-12-28 - Mikhail Terekhov
 
 ### General

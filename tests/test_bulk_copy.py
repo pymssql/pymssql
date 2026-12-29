@@ -624,7 +624,7 @@ class TestColumnLookup:
 
 @pytest.mark.mssql_server_required
 class TestDate:
-    """Bulk copy of Python dates and datetimes."""
+    """Bulk copy of Python dates, datetimes and times."""
 
     tablename = "test_bulk_copy_date"
     midnight = datetime.datetime(2024, 6, 15)
@@ -676,6 +676,8 @@ class TestDate:
             (midnight.date(), (2, 3, 4, 5, 6, 7, 8, 9)),
             (midnight.replace(hour=12), (1, 5, 6, 7, 8, 9)),
             (midnight.replace(tzinfo=datetime.timezone.utc), (2, 3, 4)),
+            (datetime.time(10, 20, 30), (1, 2, 3, 4, 5, 6, 7, 9)),
+            (datetime.time(10, 20, 30, tzinfo=datetime.timezone.utc), (6, 8)),
         )
         for column_id in columns
     ])
@@ -819,6 +821,43 @@ class TestDate:
                 SELECT COUNT(*) FROM #end
                 WHERE dt = '9999-12-31T23:59:59.999' AND dto = '9999-12-31T19:59:59-04:00'
             """) == 1
+
+    @pytest.mark.parametrize('tds_version', (None, '7.2'))
+    @pytest.mark.parametrize('scale', range(8))
+    def test_time(self, tds_version, scale):
+        values = [
+            datetime.time(*args) for args in (
+                (0,), (1, 2, 3), (10, 20, 30, 120000), (10, 20, 30, 123456), (10, 20, 30, 499999),
+                (10, 20, 30, 500000), (10, 59, 59, 999999), (23, 59, 59, 499999),
+                # The server does not round past midnight.
+                (23, 59, 59, 500000), (23, 59, 59, 999999),
+            )
+        ]
+        with pymssqlconn(tds_version=tds_version) as conn:
+            conn._conn.execute_non_query(f"CREATE TABLE #time (id INT, t TIME({scale}))")
+            conn.bulk_copy('#time', list(enumerate(values)))
+            for i, value in enumerate(values):
+                text = value.isoformat(timespec='microseconds')
+                assert conn._conn.execute_scalar(f"""
+                    SELECT COUNT(*) FROM #time WHERE id = {i} AND t = CAST('{text}' AS TIME({scale}))
+                """) == 1, value
+
+    def test_time_tds_7_2_mismatch(self):
+        value = datetime.time(10, 20, 30)
+        with pymssqlconn(tds_version='7.2') as conn:
+            conn._conn.execute_non_query("CREATE TABLE #time (t TIME, dt2 DATETIME2, n NVARCHAR(20))")
+            for v, column_id in ((value, 2), (value, 3), (value.replace(tzinfo=datetime.timezone.utc), 1)):
+                with pytest.raises(TypeError, match=f"Column {column_id}: "):
+                    conn.bulk_copy('#time', [(v,)], column_ids=[column_id])
+
+    def test_time_checked_before_first_batch(self, conn):
+        conn.autocommit(True)
+        conn._conn.execute_non_query("CREATE TABLE #preflight_time (t TIME)")
+        value = datetime.time(10, 20, 30)
+        with pytest.raises(TypeError, match="Column 1: "):
+            conn.bulk_copy(
+                '#preflight_time', [(value,), (value.replace(tzinfo=datetime.timezone.utc),)], batch_size=1)
+        assert conn._conn.execute_scalar("SELECT COUNT(*) FROM #preflight_time") == 0
 
     def test_none(self, conn, date_table):
         conn.bulk_copy(date_table, [(None,)], column_ids=[1])
