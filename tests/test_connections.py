@@ -182,3 +182,38 @@ class TestFailedConnection(unittest.TestCase):
                     last_exc_message = exc_message
                 else:
                     self.fail("connect to a server that hangs up succeeded")
+
+
+@pytest.fixture
+def master_name():
+    """Return a function that connects with a name for the database master."""
+    connections = []
+
+    def connect(name, **kwargs):
+        connections.append(_mssql.connect(server=server, user=username, password=password,
+                                          port=port, database=name, **kwargs))
+        return connections[-1]
+
+    yield connect
+    for connection in connections:
+        connection.close()
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("name", ["master", "MASTER"])
+@pytest.mark.parametrize("kwargs", [{}, {"conn_properties": ""}, {"tds_version": "7.1"}])
+def test_database_and_options_after_connecting(master_name, name, kwargs):
+    """The login selects the database, and the results of the SET statements are read."""
+    connection = master_name(name, **kwargs)
+    assert connection.execute_scalar("SELECT DB_NAME()") == "master"
+    # ANSI_NULLS and ARITHABORT are only set by the default connection properties.
+    if "conn_properties" not in kwargs:
+        assert connection.execute_scalar("SELECT @@OPTIONS & 96") == 96
+        assert connection.execute_scalar("SELECT @@TEXTSIZE") == 2147483647
+
+
+@pytest.mark.mssql_server_required
+def test_missing_database_is_an_error():
+    with pytest.raises(_mssql.MSSQLDatabaseException, match="Login failed"):
+        _mssql.connect(server=server, user=username, password=password, port=port,
+                       database="pymssql_no_such_database")

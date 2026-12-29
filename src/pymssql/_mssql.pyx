@@ -122,7 +122,7 @@ from .sqlfront cimport *
 
 from libc.math cimport isfinite
 from libc.stdio cimport fprintf, snprintf, stderr, FILE
-from libc.string cimport strlen, strncpy, memcpy, memset
+from libc.string cimport strcmp, strlen, strncpy, memcpy, memset
 
 cimport cython
 from cpython cimport bool
@@ -1665,6 +1665,7 @@ cdef class MSSQLConnection:
         log("_mssql.MSSQLConnection.__init__() -> packet size %d, max_query_size %d",
             negotiated_size, self._max_query_size)
 
+        cdef bint read_results = conn_properties is None
         if conn_properties is None:
             conn_properties = \
                 "SET ARITHABORT ON;"                \
@@ -1692,6 +1693,12 @@ cdef class MSSQLConnection:
             rtc = db_sqlexec(self.dbproc)
             if (rtc == FAIL):
                 raise MSSQLDriverException("Could not set connection properties")
+            if read_results:
+                # The SET statements return no rows. Reading their results here avoids
+                # a cancel request, which waits for the server once more.
+                with nogil:
+                    while dbresults(self.dbproc) == SUCCEED:
+                        pass
 
         db_cancel(self)
         clr_err(self)
@@ -1703,7 +1710,8 @@ cdef class MSSQLConnection:
                 self.close()
                 raise
 
-        if database:
+        # The login selects the database already.
+        if database and strcmp(dbname(self.dbproc), dbname_bytes) != 0:
             self.select_db(database)
 
     def __dealloc__(self):

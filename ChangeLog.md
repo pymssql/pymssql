@@ -53,28 +53,32 @@
 
 - `Connection.bulk_copy()` converts decimal, date, time and text values faster.
 
-- Benchmarks of 2.5.0 and of this version with pymssqlbench. Fetching many rows is 1.8 to
-  3.9 times as fast. Large binary values and inserts take about the same time.
-  "Server-side" is this version with `server_side_params=True`, which makes inserts with
-  `execute()` and `executemany()` 1.1 to 1.2 times as fast as in 2.5.0:
+- Connecting takes two requests to the server fewer: the database is not selected again if
+  the login has selected it already, and no cancel request is sent after setting the
+  default connection properties.
+
+- Benchmarks of 2.5.0 and of this version with pymssqlbench. Fetching many rows is 2.5 to
+  5.1 times as fast, and inserting 1.1 to 1.5 times. Large binary values take the same
+  time. "Server-side" is this version with `server_side_params=True`:
 
   | Benchmark                                   | 2.5.0 (ms) | 2.5.1 (ms) | Speedup | Server-side (ms) | Speedup |
   |---------------------------------------------|-----------:|-----------:|--------:|-----------------:|--------:|
-  | `SELECT 1`, `fetchall()`                    |      0.145 |      0.150 |   0.97x |            0.140 |   1.04x |
-  | 10,000 mixed rows, `fetchall()`             |       47.2 |       16.9 |   2.80x |             16.8 |   2.80x |
-  | 10,000 mixed rows, `fetchone()`             |       47.3 |       26.6 |   1.78x |             26.5 |   1.78x |
-  | 10,000 mixed rows, `fetchmany(100)`         |       47.3 |       16.9 |   2.80x |             17.2 |   2.74x |
-  | 10,000 rows of one integer, `fetchall()`    |       9.54 |       2.48 |   3.85x |             2.45 |   3.89x |
-  | 1,000 rows of 51 columns, `fetchall()`      |       30.7 |       11.2 |   2.74x |             11.2 |   2.75x |
-  | 100 binary values of 64 KB, `fetchall()`    |       13.1 |       13.2 |   1.00x |             13.2 |   0.99x |
-  | Insert 1,000 rows, `execute()`              |        229 |        228 |   1.01x |              204 |   1.13x |
-  | Insert 1,000 rows, `executemany()`          |        231 |        225 |   1.03x |              201 |   1.15x |
-  | Insert 1,000 rows, `executemany()`, batches |       62.8 |       63.3 |   0.99x |             56.2 |   1.12x |
-  | Insert 10,000 rows, `bulk_copy()`, batches  |        347 |        339 |   1.02x |              339 |   1.02x |
+  | Connect                                     |       1.59 |       1.35 |   1.18x |             1.35 |   1.18x |
+  | `SELECT 1`, `fetchall()`                    |      0.150 |      0.141 |   1.06x |            0.138 |   1.09x |
+  | 10,000 mixed rows, `fetchall()`             |       47.2 |       12.2 |   3.85x |             12.4 |   3.81x |
+  | 10,000 mixed rows, `fetchone()`             |       47.0 |       18.7 |   2.51x |             18.9 |   2.49x |
+  | 10,000 mixed rows, `fetchmany(100)`         |       46.7 |       12.4 |   3.76x |             12.4 |   3.78x |
+  | 10,000 rows of one integer, `fetchall()`    |       8.93 |       1.74 |   5.15x |             1.76 |   5.07x |
+  | 1,000 rows of 51 columns, `fetchall()`      |       31.2 |       8.64 |   3.62x |             8.75 |   3.57x |
+  | 100 binary values of 64 KB, `fetchall()`    |       13.5 |       13.5 |   1.00x |             15.0 |   0.90x |
+  | Insert 1,000 rows, `execute()`              |        225 |        197 |   1.14x |              186 |   1.21x |
+  | Insert 1,000 rows, `executemany()`          |        224 |        197 |   1.14x |              188 |   1.19x |
+  | Insert 1,000 rows, `executemany()`, batches |       62.8 |       42.6 |   1.47x |             48.4 |   1.30x |
+  | Insert 10,000 rows, `bulk_copy()`, batches  |        339 |        306 |   1.11x |              307 |   1.10x |
 
   "Batches" means `batch_size=50`. Larger batches change two results. With 10,000 rows in
-  one batch `bulk_copy()` takes 62 ms, and 68 ms in 2.5.0. With `batch_size=1000` and
-  server-side parameters `executemany()` takes 76 ms, and 64 ms without them: FreeTDS is
+  one batch `bulk_copy()` takes 37 ms, and 67 ms in 2.5.0. With `batch_size=1000` and
+  server-side parameters `executemany()` takes 69 ms, and 47 ms without them: FreeTDS is
   slow if a call has many parameters. About 400 per call, here 50 rows, work well.
 
   Both speedups are relative to 2.5.0. Only the `execute()` and `executemany()` inserts
