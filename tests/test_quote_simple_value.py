@@ -192,3 +192,36 @@ def test_datetime_offset_with_seconds():
     val = datetime.datetime(2024, 6, 15, 13, 45, 1, tzinfo=tz)
     with pytest.raises(ValueError):
         quote_simple_value(val)
+
+
+@pytest.mark.parametrize('value, literal, literal2', [
+    (datetime.datetime(1, 1, 1), b"'0001-01-01 00:00:00.000'", b"'0001-01-01 00:00:00.000000'"),
+    (datetime.datetime(999, 12, 31, 23, 59, 59, 999999),
+     b"'0999-12-31 23:59:59.999'", b"'0999-12-31 23:59:59.999999'"),
+    (datetime.datetime(2024, 2, 29, 1, 2, 3, 4005),
+     b"'2024-02-29 01:02:03.004'", b"'2024-02-29 01:02:03.004005'"),
+    (datetime.date(1, 2, 3), b"'0001-02-03'", b"'0001-02-03'"),
+    (datetime.time(1, 2, 3, 45), b"'01:02:03.000045'", b"'01:02:03.000045'"),
+])
+@pytest.mark.parametrize('charset', ['UTF-8', 'CP1252'])
+def test_temporal_digits(value, literal, literal2, charset):
+    """All parts have leading zeros, and microseconds are cut and not rounded."""
+    assert quote_simple_value(value, False, charset) == literal
+    assert quote_simple_value(value, True, charset) == literal2
+
+
+@pytest.mark.parametrize('base, args', [
+    (datetime.datetime, (2024, 1, 2, 3, 4, 5, 6000)),
+    (datetime.date, (2024, 1, 2)),
+])
+def test_temporal_subclass_is_the_same(base, args):
+    class Subclass(base):
+        pass
+
+    assert quote_simple_value(Subclass(*args)) == quote_simple_value(base(*args))
+
+
+@pytest.mark.parametrize('charset', ['UTF-8', 'utf8', 'utf-8'])
+def test_str_charset_names(charset):
+    assert quote_simple_value("it's \u65e5\U0001f600", False, charset) == \
+        "N'it''s \u65e5\U0001f600'".encode('utf-8')

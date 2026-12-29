@@ -127,7 +127,11 @@ from libc.string cimport strlen, strncpy, memcpy, memset
 cimport cython
 from cpython cimport bool
 from cpython.datetime cimport (
-    PyDate_Check, date_new, datetime_new, import_datetime, time_new)
+    PyDate_Check, PyDate_CheckExact, PyDateTime_CheckExact, PyTime_CheckExact, date_day,
+    date_month, date_new, date_year, datetime_day, datetime_hour, datetime_microsecond,
+    datetime_minute, datetime_month, datetime_new, datetime_second, datetime_tzinfo,
+    datetime_year, import_datetime, time_hour, time_microsecond, time_minute, time_new,
+    time_second)
 from cpython.mem cimport (
     PyMem_Calloc, PyMem_Free, PyMem_Malloc, PyMem_RawFree, PyMem_RawMalloc,
     PyMem_RawRealloc)
@@ -135,7 +139,8 @@ from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
 from cpython.tuple cimport PyTuple_New, PyTuple_SET_ITEM, PyTuple_SetItem
 from cpython.unicode cimport (
-    PyUnicode_DecodeASCII, PyUnicode_DecodeUTF8, PyUnicode_FromString)
+    PyUnicode_AsUTF8String, PyUnicode_DecodeASCII, PyUnicode_DecodeUTF8,
+    PyUnicode_FromString)
 
 cdef extern from "version.h":
     const char *PYMSSQL_VERSION
@@ -617,6 +622,8 @@ cdef bytes _plain_decimal(value, int *scale):
         f'Decimal value must be a finite number with at most {MAX_DECIMAL_DIGITS} digits')
 
 cdef bytes ensure_bytes(s, encoding='utf-8'):
+    if type(s) is unicode:
+        return s.encode(encoding)
     try:
         decoded = s.decode(encoding)
         return decoded.encode(encoding)
@@ -2598,7 +2605,7 @@ cdef class MSSQLConnection:
 
     cdef format_sql_command(self, format, params=NoParams):
         log("_mssql.MSSQLConnection.format_sql_command()")
-        return _substitute_params(format, params, self.use_datetime2, self.charset)
+        return _substitute_params(format, params, self.use_datetime2, self.charset, self)
 
     def executemany(self, query_string, seq_of_parameters, batch_size):
         """Execute a query once for each set of parameters, in batches.
@@ -3799,6 +3806,26 @@ cdef str _format_utcoffset(value):
 
 cdef str _temporal_text(value, use_datetime2):
     """Return a datetime, date or time as the text of its literal, without quotes."""
+    cdef char buf[64]
+    cdef int length = 0
+    # strftime() is slow, and not needed for the usual types.
+    if PyDateTime_CheckExact(value):
+        if datetime_tzinfo(value) is None:
+            length = snprintf(
+                buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%0*d",
+                datetime_year(value), datetime_month(value), datetime_day(value),
+                datetime_hour(value), datetime_minute(value), datetime_second(value),
+                <int>(6 if use_datetime2 else 3),
+                <int>(datetime_microsecond(value) if use_datetime2
+                      else datetime_microsecond(value) // 1000))
+    elif PyDate_CheckExact(value):
+        length = snprintf(buf, sizeof(buf), "%04d-%02d-%02d",
+                          date_year(value), date_month(value), date_day(value))
+    elif PyTime_CheckExact(value):
+        length = snprintf(buf, sizeof(buf), "%02d:%02d:%02d.%06d", time_hour(value),
+                          time_minute(value), time_second(value), time_microsecond(value))
+    if length > 0:
+        return PyUnicode_DecodeASCII(buf, length, NULL)
     if isinstance(value, datetime.datetime):
         t = value.strftime(f'{value.year:04}-%m-%d %H:%M:%S.')
         tz = _format_utcoffset(value)
@@ -3814,6 +3841,15 @@ cdef str _temporal_text(value, use_datetime2):
 cdef _quote_simple_value(value, use_datetime2=False, charset='utf8'):
     # Subclasses can override methods such as replace() and __str__(), so use those
     # of the base type. Otherwise the text of a value could end up outside the quotes.
+
+    # The most common types and character set.
+    if charset == 'UTF-8':
+        if type(value) is unicode:
+            return PyUnicode_AsUTF8String("N'" + (<str>value).replace("'", "''") + "'")
+        if type(value) is int or type(value) is float:
+            return PyUnicode_AsUTF8String(repr(value))
+        if PyDateTime_CheckExact(value) or PyDate_CheckExact(value):
+            return PyUnicode_AsUTF8String("'" + _temporal_text(value, use_datetime2) + "'")
 
     if value == None:
         return b'NULL'
@@ -3989,10 +4025,40 @@ cdef bytes _format_bytes(toformat, charset):
         raise exceptions.ProgrammingError(f"Query should be string or bytes, got {type(toformat)}")
     return toformat
 
+# A longer query is split again each time.
+cdef enum: MAX_KEPT_QUERY = 65536
+
+cdef tuple _split_query(bytes query):
+    """
+    Return the pieces of a UTF-8 query between its positional placeholders, or None if
+    _render_params() has to look at them: a placeholder is in protected text, or a piece
+    ends with a minus sign.
+    """
+    cdef list pieces = []
+    cdef Py_ssize_t pos = 0, search_pos = 0
+    while True:
+        match = _re_pos_param.search(query, search_pos)
+        if match is None:
+            pieces.append(query[pos:])
+            return tuple(pieces)
+        search_pos = match.end()
+        if match.group(1) is None:
+            if match.group() == b'/*':
+                search_pos = _comment_end(query, search_pos, _re_comment_mark)
+            if _re_pos_placeholder.search(query, match.start(), search_pos) is not None:
+                return None
+            continue
+        piece = query[pos:match.start()]
+        if piece.endswith(b'-'):
+            return None
+        pieces.append(piece)
+        pos = match.end()
+
 cdef tuple _render_params(bytes toformat, params, quoted, resolve, charset):
     """
-    Replace the placeholders of a query. This is the only placeholder parser: both
-    client-side quoting and server-side parameters use it.
+    Replace the placeholders of a query. Both client-side quoting and server-side
+    parameters use it, but _substitute_params() needs it only for queries that
+    _split_query() leaves to it.
 
     quoted[key] is what replaces a placeholder; key is the key of the dict, or the
     0-based position. If quoted is None, resolve(key) returns it instead. A call for
@@ -4074,13 +4140,38 @@ cdef tuple _render_params(bytes toformat, params, quoted, resolve, charset):
               file=sys.stderr)
     return b''.join(parts), used
 
-cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8'):
-    """Replace the placeholders of a query with quoted values."""
+cdef _substitute_params(toformat, params=NoParams, use_datetime2=False, charset='utf-8',
+                        MSSQLConnection conn=None):
+    """
+    Replace the placeholders of a query with quoted values. The last query of conn is
+    split only once.
+    """
     cdef bytes query = _format_bytes(toformat, charset)
+    cdef tuple pieces
+    cdef list parts
+    cdef Py_ssize_t pos, count
     if params is NoParams:
         return query
     # Quote all values first, so that an unsupported one always raises.
     quoted = _quote_data(params, use_datetime2, charset)
+    if type(quoted) is tuple and charset in ('UTF-8', 'utf-8'):
+        if conn is None:
+            pieces = _split_query(query)
+        elif conn.split_query == query:
+            pieces = conn.split_pieces
+        else:
+            pieces = _split_query(query)
+            if len(query) <= MAX_KEPT_QUERY:
+                conn.split_query = query
+                conn.split_pieces = pieces
+        if pieces is not None and len(pieces) <= len(quoted) + 1:
+            count = len(pieces) - 1
+            parts = []
+            for pos in range(count):
+                parts.append(pieces[pos])
+                parts.append(quoted[pos])
+            parts.append(pieces[count])
+            return b''.join(parts)
     return _render_params(query, params, quoted, None, charset)[0]
 
 ##############################

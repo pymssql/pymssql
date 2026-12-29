@@ -48,6 +48,9 @@
 - Decimal, money, date, time and text values are converted faster, and `fetchone()` does
   less work for each row.
 
+- `execute()` and `executemany()` quote parameters faster, and do not search the same
+  query for placeholders again if it is executed several times in a row.
+
 - `Connection.bulk_copy()` sends text to `nchar`, `nvarchar`, `ntext` and `xml` columns
   faster.
 

@@ -67,6 +67,9 @@ cdef class MSSQLConnection:
     # Rows that were read, but not returned because a value before them could not be
     # converted. None most of the time.
     cdef _RowBlock unread
+    # The last query with quoted parameters, and the result of _split_query() for it.
+    cdef bytes split_query
+    cdef tuple split_pieces
 
     cdef object msghandler
     cdef bint msghandler_takes_number
