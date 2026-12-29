@@ -127,11 +127,11 @@ from libc.string cimport strlen, strncpy, memcpy, memset
 cimport cython
 from cpython cimport bool
 from cpython.datetime cimport (
-    PyDate_Check, PyDate_CheckExact, PyDateTime_CheckExact, PyTime_CheckExact, date_day,
-    date_month, date_new, date_year, datetime_day, datetime_hour, datetime_microsecond,
-    datetime_minute, datetime_month, datetime_new, datetime_second, datetime_tzinfo,
-    datetime_year, import_datetime, time_hour, time_microsecond, time_minute, time_new,
-    time_second)
+    PyDate_Check, PyDate_CheckExact, PyDateTime_Check, PyDateTime_CheckExact,
+    PyTime_CheckExact, date_day, date_month, date_new, date_year, datetime_day,
+    datetime_hour, datetime_microsecond, datetime_minute, datetime_month, datetime_new,
+    datetime_second, datetime_tzinfo, datetime_year, import_datetime, time_hour,
+    time_microsecond, time_minute, time_new, time_second)
 from cpython.mem cimport (
     PyMem_Calloc, PyMem_Free, PyMem_Malloc, PyMem_RawFree, PyMem_RawMalloc,
     PyMem_RawRealloc)
@@ -292,9 +292,18 @@ SQLDATETIME2 = SYBMSDATETIME2 # 42
 SQLDATETIMEOFFSET = SYBMSDATETIMEOFFSET # 43
 
 
+cdef int _days_since_1900(int year, int month, int day) noexcept nogil:
+    """Return the number of days from 1900-01-01 to a date of the Gregorian calendar."""
+    if month <= 2:
+        year -= 1
+        month += 12
+    # Counted from March, so that the leap day is the last one of a year.
+    return (365 * year + year // 4 - year // 100 + year // 400
+            + (153 * (month - 3) + 2) // 5 + day - 307 - 693595)
+
 cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) except -1:
     """Validate a date or datetime, and pack the native value unless data is NULL."""
-    cdef bint with_time = isinstance(value, datetime.datetime)
+    cdef bint with_time = PyDateTime_Check(value)
     cdef int days, seconds, ticks, offset = 0
     cdef DBUBIGINT time = 0
     cdef DBDATETIME *dt
@@ -307,7 +316,7 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
     else:
         if target not in ('datetime', 'datetime2', 'smalldatetime', 'datetimeoffset'):
             raise TypeError(f"Column {column_id}: cannot bind datetime.datetime to {target}")
-        delta = value.utcoffset()
+        delta = None if datetime_tzinfo(value) is None else value.utcoffset()
         if target == 'datetimeoffset':
             if delta is None:
                 raise TypeError(f"Column {column_id}: DATETIMEOFFSET requires an aware datetime")
@@ -322,7 +331,7 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
         elif delta is not None:
             raise TypeError(f"Column {column_id}: {target} requires a naive datetime")
 
-    days = value.toordinal() - SQL_DATETIME_EPOCH
+    days = _days_since_1900(date_year(value), date_month(value), date_day(value))
     if target == 'smalldatetime':
         if not 0 <= days <= 65535:
             raise ValueError(f"Column {column_id}: SMALLDATETIME must be in 1900-01-01..2079-06-06")
@@ -338,7 +347,7 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
         return SYBDATETIME4
 
     if with_time:
-        seconds = value.hour * 3600 + value.minute * 60 + value.second
+        seconds = datetime_hour(value) * 3600 + datetime_minute(value) * 60 + datetime_second(value)
         if target == 'datetime':
             if value.year < 1753:
                 raise ValueError(f"Column {column_id}: DATETIME starts at 1753-01-01")
@@ -356,7 +365,7 @@ cdef int _bcp_temporal(object value, object target, int column_id, BYTE **data) 
                 dt.dtdays = days
                 dt.dttime = ticks
             return SYBDATETIME
-        time = <DBUBIGINT>seconds * 10000000 + value.microsecond * 10
+        time = <DBUBIGINT>seconds * 10000000 + datetime_microsecond(value) * 10
 
     if data != NULL:
         dta = <DBDATETIMEALL *>PyMem_Calloc(1, sizeof(DBDATETIMEALL))
@@ -439,6 +448,10 @@ cdef dict DBTYPES = {
 }
 
 cpdef int py2db_type(py_type, value) except -1:
+    if py_type is bool:
+        return SYBBITN
+    if py_type is _Decimal:
+        return SYBDECIMAL
     # Avoid looking up the name of the most common types.
     if py_type is unicode:
         return SYBVARCHAR
@@ -598,6 +611,18 @@ cdef enum: NUMERIC_BUF_SZ = 45
 # The highest precision of a decimal in SQL Server.
 cdef enum: MAX_DECIMAL_DIGITS = 38
 
+cdef int _plain_scale(str text):
+    """Return the digits after the point of a number, or -1 if it has other characters."""
+    cdef Py_UCS4 c
+    cdef Py_ssize_t i = 0, point = -1
+    for c in text:
+        if c == u'.':
+            point = i
+        elif not (u'0' <= c <= u'9' or c == u'-'):
+            return -1
+        i += 1
+    return 0 if point < 0 else <int>(i - point - 1)
+
 cdef bytes _plain_decimal(value, int *scale):
     """
     Return the text of a Decimal without an exponent, which FreeTDS cannot read, and set
@@ -605,6 +630,12 @@ cdef bytes _plain_decimal(value, int *scale):
     an exception.
     """
     cdef Py_ssize_t digits, point
+    if type(value) is _Decimal:
+        # Most values have no exponent and few digits.
+        text = str(value)
+        scale[0] = _plain_scale(text)
+        if scale[0] >= 0 and len(text) <= MAX_DECIMAL_DIGITS:
+            return text.encode('ascii')
     if value.is_finite():
         # The position of the first digit. Check it first: 1E+999999999 is a long text.
         digits = value.adjusted() + 1
@@ -2133,7 +2164,9 @@ cdef class MSSQLConnection:
                     and not hasattr(value, 'startswith')):
                 raise TypeError('value must be a string type')
 
-            if strlen(self._charset) > 0 and type(value) is unicode:
+            if self._charset_is_utf8 and type(value) is unicode:
+                value = PyUnicode_AsUTF8String(value)
+            elif strlen(self._charset) > 0 and type(value) is unicode:
                 value = value.encode(self.charset)
             else:
                 value = self.input_to_client(value)

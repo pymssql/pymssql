@@ -51,8 +51,7 @@
 - `execute()` and `executemany()` quote parameters faster, and do not search the same
   query for placeholders again if it is executed several times in a row.
 
-- `Connection.bulk_copy()` sends text to `nchar`, `nvarchar`, `ntext` and `xml` columns
-  faster.
+- `Connection.bulk_copy()` converts decimal, date, time and text values faster.
 
 - Benchmarks of 2.5.0 and of this version with pymssqlbench. Fetching many rows is 1.8 to
   3.9 times as fast. Large binary values and inserts take about the same time.

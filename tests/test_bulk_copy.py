@@ -893,3 +893,22 @@ def test_bulk_copy_decimal_to_integer_and_money(text_conn, column_type):
     with conn.cursor() as cursor:
         cursor.execute("SELECT value FROM #decimal")
         assert cursor.fetchall() == [(5,)] * 40
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_dates_around_leap_days(text_conn):
+    """The day number is right for each kind of year and at both ends of the range."""
+    conn = text_conn()
+    conn._conn.execute_non_query("CREATE TABLE #dates (d DATE, dt2 DATETIME2, s CHAR(10))")
+    days = [datetime.date(1, 1, 1), datetime.date(9999, 12, 31), datetime.date(1899, 12, 31),
+            datetime.date(1900, 1, 1)]
+    for year in (4, 100, 400, 1600, 1700, 1900, 1999, 2000, 2023, 2024, 2100, 9996):
+        march = datetime.date(year, 3, 1)
+        days += [march - datetime.timedelta(days=1), march, datetime.date(year, 12, 31)]
+    conn.bulk_copy("#dates", [
+        (day, datetime.datetime(day.year, day.month, day.day, 1, 2, 3, 456789), day.isoformat())
+        for day in days])
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM #dates WHERE d = CONVERT(DATE, s, 23) "
+                       "AND dt2 = CONVERT(DATETIME2, s + 'T01:02:03.456789', 126)")
+        assert cursor.fetchone() == (len(days),)
