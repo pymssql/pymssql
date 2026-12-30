@@ -153,6 +153,9 @@ cdef class output:
         to 6 digits then. For ``money`` pass ``Decimal('0.0000')`` to avoid that; the
         procedure gets 0 instead of NULL. For ``float`` use ``output(float)``.
 
+        A :class:`str` result is cut to 4000 characters and a :class:`bytes` result to
+        8000 bytes, unless *value* is longer than that.
+
     Example:
         >>> cursor.callproc('CountPersons', ('John', pymssql.output(int)))
         ('John', 4)

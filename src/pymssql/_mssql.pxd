@@ -143,6 +143,7 @@ cdef class MSSQLStoredProcedure:
     cdef int param_count
     cdef bool had_positional
     cdef list output_indexes
+    cdef list lob_output_indexes
     cdef set decimal_outputs
     cdef readonly object _return_status
     cdef unsigned long request_id

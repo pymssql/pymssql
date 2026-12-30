@@ -7,6 +7,13 @@
 - `Connection.bulk_copy()` accepts `datetime.time` for `TIME` columns (#1052). It raises
   `TypeError` for other columns and for a time with a time zone.
 
+- Stored procedures: a long input value of a `str` or `bytes` output parameter no longer
+  overwrites memory, which could crash Python. Values longer than 255 are no longer cut,
+  and results are cut to 4000 characters or 8000 bytes instead of 255.
+
+- `MSSQLStoredProcedure.bind()`: results of `SQLTEXT` and `SQLIMAGE` output parameters are
+  no longer mixed up with the results of other output parameters.
+
 ## Version 2.6.0 - 2026-12-28 - Mikhail Terekhov
 
 ### General

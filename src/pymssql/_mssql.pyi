@@ -885,7 +885,10 @@ class MSSQLStoredProcedure:
                 text, which is exact for ``decimal`` parameters of the procedure.
             null (bool): Send NULL as the value of this parameter.
             max_length (int): The maximum length of the data returned in this
-                parameter by the stored procedure.
+                parameter by the stored procedure; longer data is cut. The default is
+                4000 characters or 8000 bytes, but 255 bytes for ``SQLBINARY``, which is
+                padded to it. It is raised to the length of *value*. If *value* is longer
+                than 4000 characters or 8000 bytes, results of any length are returned.
 
         Raises:
             MSSQLDriverException: A named parameter follows a positional one, or

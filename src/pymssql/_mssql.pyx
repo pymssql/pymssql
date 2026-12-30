@@ -3298,6 +3298,7 @@ cdef class MSSQLStoredProcedure:
         self.procname = name
         self.params = dict()
         self.output_indexes = list()
+        self.lob_output_indexes = list()
         self.decimal_outputs = set()
         self._return_status = None
         self.param_count = 0
@@ -3363,7 +3364,10 @@ cdef class MSSQLStoredProcedure:
                 text, which is exact for ``decimal`` parameters of the procedure.
             null (bool): Send NULL as the value of this parameter.
             max_length (int): The maximum length of the data returned in this
-                parameter by the stored procedure.
+                parameter by the stored procedure; longer data is cut. The default is
+                4000 characters or 8000 bytes, but 255 bytes for ``SQLBINARY``, which is
+                padded to it. It is raised to the length of *value*. If *value* is longer
+                than 4000 characters or 8000 bytes, results of any length are returned.
 
         Raises:
             MSSQLDriverException: A named parameter follows a positional one, or
@@ -3373,6 +3377,7 @@ cdef class MSSQLStoredProcedure:
         """
         cdef int length = -1
         cdef bint decimal_as_text = False
+        cdef bint is_text, non_ascii
         cdef RETCODE rtc
         cdef BYTE status
         cdef BYTE *data
@@ -3435,6 +3440,29 @@ cdef class MSSQLStoredProcedure:
             pn.value = data
             self.params_list = pn
 
+        # FreeTDS copies the whole input value of an output parameter to a buffer of
+        # max_length bytes (twice that for NVARCHAR), without checking that it fits.
+        # Its default max_length is 255.
+        if output and dbtype in (SYBVARCHAR, SYBCHAR, SYBVARBINARY, SYBBINARY):
+            is_text = dbtype in (SYBVARCHAR, SYBCHAR)
+            if max_length == -1:
+                # A BINARY value is padded to max_length, so keep the default for it.
+                max_length = 4000 if is_text else 255 if dbtype == SYBBINARY else 8000
+            if data != NULL and not null:
+                max_length = max(max_length, length)
+                non_ascii = is_text and isinstance(value, str) and not value.isascii()
+                if non_ascii and 4000 < length <= 8000 and len(value.encode('utf-16-le')) <= 8000:
+                    dbtype = TDS_NVARCHAR
+                    max_length = 4000
+                elif length > (4000 if is_text else 8000):
+                    if self.conn.tds_version >= 7.2:
+                        dbtype = SYBNTEXT if is_text else SYBIMAGE
+                        max_length = -1
+                    elif length > 8000 or not value.isascii():
+                        # The server rejects NTEXT and IMAGE output parameters.
+                        raise MSSQLDriverException(
+                            'Value of an output parameter is too long before TDS 7.2')
+
         # We may need to set the data length depending on the type being
         # passed to the server here.
         if dbtype in (SYBVARCHAR, SYBCHAR, SYBTEXT, SYBBINARY,
@@ -3494,7 +3522,10 @@ cdef class MSSQLStoredProcedure:
             self.params[param_name] = value
         self.params[self.param_count] = value
         if output:
-            self.output_indexes.append(self.param_count)
+            if dbtype in (SYBTEXT, SYBNTEXT, SYBIMAGE):
+                self.lob_output_indexes.append(self.param_count)
+            else:
+                self.output_indexes.append(self.param_count)
         if decimal_as_text:
             self.decimal_outputs.add(self.param_count)
         self.param_count += 1
@@ -3581,9 +3612,11 @@ cdef class MSSQLStoredProcedure:
         # If there are any output parameters then we are going to want to
         # set the values in the parameters dictionary.
         if output_count:
+            # The server sends TEXT, NTEXT and IMAGE values after all others.
+            indexes = self.output_indexes + self.lob_output_indexes
             for i in xrange(1, output_count + 1):
                 value = None
-                index = self.output_indexes[i-1]
+                index = indexes[i-1]
                 with nogil:
                     type = dbrettype(self.dbproc, i)
                     param_name_bytes = dbretname(self.dbproc, i)

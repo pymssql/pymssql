@@ -412,6 +412,16 @@ Do not run another query, commit or roll back on the connection before that.
 
 .. note::
 
+    ``pymssql.output(str)`` returns at most 4000 characters and ``pymssql.output(bytes)``
+    at most 8000 bytes, unless the input value is longer than that; longer results are cut
+    without an error. Return longer values, for example of ``nvarchar(max)`` parameters,
+    as a result set.
+
+    With TDS 7.1, if the input value is longer than 4000 characters, characters of the
+    result that are not in the code page of the database are replaced with ``?``.
+
+.. note::
+
     ``callproc()`` sends an empty string (``''``) or empty binary value (``b''``) as
     NULL. This is a limitation of the FreeTDS function it uses. To send an empty string,
     call the procedure with ``execute()``::
