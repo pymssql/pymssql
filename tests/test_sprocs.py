@@ -1098,3 +1098,97 @@ class TestSPWithNULLResult(unittest.TestCase):
         self.assertIsNone(proc.parameters['@int_arg'])
         self.assertIsNone(proc.parameters['@varchar_arg'])
 
+
+
+@pytest.fixture
+def low():
+    conn = mssqlconn()
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def defaults_proc(low):
+    low.execute_non_query("""
+        CREATE PROCEDURE #defaults @a INT = 10, @b BIT = 1, @c INT = 30 AS
+        SELECT @a, @b, @c""")
+    return low.init_procedure("#defaults")
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("use", (
+    lambda proc: proc.bind(1, _mssql.SQLINT4),
+    lambda proc: proc.execute(),
+    lambda proc: proc.connection.init_procedure("sp_who"),
+))
+def test_procedure_after_close(low, use):
+    proc = low.init_procedure("sp_who")
+    low.close()
+    with pytest.raises(_mssql.MSSQLDriverException, match="Not connected"):
+        use(proc)
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("use", (
+    lambda proc: proc.bind(1, _mssql.SQLINT4),
+    lambda proc: proc.execute(),
+))
+def test_procedure_after_execute(low, defaults_proc, use):
+    defaults_proc.execute()
+    with pytest.raises(_mssql.MSSQLDriverException, match="already been executed"):
+        use(defaults_proc)
+    assert low.execute_scalar("SELECT 1") == 1
+
+
+@pytest.mark.mssql_server_required
+def test_none_uses_the_default(low, defaults_proc):
+    defaults_proc.bind(None, _mssql.SQLINTN)
+    defaults_proc.execute()
+    assert [(row[0], row[1], row[2]) for row in low] == [(10, True, 30)]
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("dbtype", (_mssql.SQLINTN, _mssql.SQLBITN))
+def test_positional_parameter_after_one_left_out(defaults_proc, dbtype):
+    """The value was sent as the parameter that was left out."""
+    defaults_proc.bind(None, dbtype)
+    with pytest.raises(_mssql.MSSQLDriverException, match="null=True"):
+        defaults_proc.bind(3, _mssql.SQLINT4)
+
+
+@pytest.mark.mssql_server_required
+def test_named_parameter_after_one_left_out(low, defaults_proc):
+    defaults_proc.bind(None, _mssql.SQLINTN, "@a")
+    defaults_proc.bind(3, _mssql.SQLINT4, "@c")
+    defaults_proc.execute()
+    assert [(row[0], row[1], row[2]) for row in low] == [(10, True, 3)]
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("value", (None, 0, 1))
+def test_null_is_sent(low, defaults_proc, value):
+    defaults_proc.bind(value, _mssql.SQLINTN, null=True)
+    defaults_proc.bind(value, _mssql.SQLBITN, null=True)
+    defaults_proc.bind(3, _mssql.SQLINT4)
+    defaults_proc.execute()
+    assert [(row[0], row[1], row[2]) for row in low] == [(None, None, 3)]
+
+
+@pytest.mark.mssql_server_required
+def test_parameter_name_that_is_not_ascii(low):
+    low.execute_non_query(
+        "CREATE PROCEDURE #names @\u00e9 INT, @\u0436 INT OUTPUT AS SET @\u0436 = @\u00e9 * 2")
+    proc = low.init_procedure("#names")
+    proc.bind(4, _mssql.SQLINT4, "@\u00e9")
+    proc.bind(None, _mssql.SQLINT4, "@\u0436", output=True)
+    proc.execute()
+    assert proc.parameters["@\u0436"] == 8
+
+
+@pytest.mark.mssql_server_required
+def test_nul_character_in_names(low):
+    with pytest.raises(_mssql.MSSQLDriverException, match="NUL"):
+        low.init_procedure("sp_who\0x")
+    proc = low.init_procedure("sp_who")
+    with pytest.raises(_mssql.MSSQLDriverException, match="NUL"):
+        proc.bind("sa", _mssql.SQLVARCHAR, "@loginame\0x")

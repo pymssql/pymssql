@@ -772,8 +772,9 @@ class MSSQLConnection:
             procedure with.
 
         Raises:
-            MSSQLDriverException: The TDS version of the connection is below 7.0,
-                which has no remote procedure calls, or cannot be detected.
+            MSSQLDriverException: The connection is closed, the name contains a NUL
+                character, or the TDS version of the connection is below 7.0, which
+                has no remote procedure calls, or cannot be detected.
         """
         ...
 
@@ -873,7 +874,8 @@ class MSSQLStoredProcedure:
         *value* and *dbtype* are mandatory, the rest is optional. Named
         parameters cannot follow positional ones. An input parameter of an
         ``SQLINTN`` or ``SQLBITN`` type whose value is ``None`` is not bound, so
-        the procedure's default applies.
+        the procedure's default applies, unless *null* is true. No positional
+        parameter can follow a positional one that was left out like this.
 
         Args:
             value: The value of the parameter.
@@ -912,8 +914,10 @@ class MSSQLStoredProcedure:
                 than 4000 characters or 8000 bytes, results of any length are returned.
 
         Raises:
-            MSSQLDriverException: A named parameter follows a positional one, or
-                the value cannot be converted or is out of range for *dbtype*.
+            MSSQLDriverException: A named parameter follows a positional one, a
+                positional one follows one that was left out, the connection is
+                closed, the procedure has already been executed, or the value cannot
+                be converted or is out of range for *dbtype*.
             TypeError: The value has the wrong Python type for *dbtype*.
             ValueError: SQL Server does not support the UTC offset of a datetime.
             MSSQLDatabaseException: DB-Library rejected the parameter.
@@ -933,7 +937,8 @@ class MSSQLStoredProcedure:
 
         Raises:
             MSSQLDatabaseException: The server reported an error.
-            MSSQLDriverException: Another procedure call has been prepared on the
+            MSSQLDriverException: The connection is closed, the procedure has already
+                been executed, another procedure call has been prepared on the
                 connection, or the value of a decimal output parameter is not a
                 finite number; see :meth:`read_outputs`.
         """

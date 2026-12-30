@@ -3019,8 +3019,9 @@ cdef class MSSQLConnection:
             procedure with.
 
         Raises:
-            MSSQLDriverException: The TDS version of the connection is below 7.0,
-                which has no remote procedure calls, or cannot be detected.
+            MSSQLDriverException: The connection is closed, the name contains a NUL
+                character, or the TDS version of the connection is below 7.0, which
+                has no remote procedure calls, or cannot be detected.
         """
         log("_mssql.MSSQLConnection.init_procedure()")
         return MSSQLStoredProcedure(procname.encode(self.charset), self)
@@ -3317,6 +3318,9 @@ cdef class MSSQLStoredProcedure:
         cdef RETCODE rtc
         log("_mssql.MSSQLStoredProcedure.__init__()")
 
+        assert_connected(connection)
+        if b'\0' in name:
+            raise MSSQLDriverException('The name of a procedure cannot contain a NUL character')
         # We firstly want to check if tdsver is >= 7 as anything less
         # doesn't support remote procedure calls.
         cdef int version = dbtds(connection.dbproc)
@@ -3334,6 +3338,7 @@ cdef class MSSQLStoredProcedure:
         self._return_status = None
         self.param_count = 0
         self.had_positional = False
+        self.skipped_positional = False
 
         with nogil:
             # FreeTDS keeps a call that was prepared but not executed, for example
@@ -3365,7 +3370,8 @@ cdef class MSSQLStoredProcedure:
         *value* and *dbtype* are mandatory, the rest is optional. Named
         parameters cannot follow positional ones. An input parameter of an
         ``SQLINTN`` or ``SQLBITN`` type whose value is ``None`` is not bound, so
-        the procedure's default applies.
+        the procedure's default applies, unless *null* is true. No positional
+        parameter can follow a positional one that was left out like this.
 
         Args:
             value: The value of the parameter.
@@ -3404,8 +3410,10 @@ cdef class MSSQLStoredProcedure:
                 than 4000 characters or 8000 bytes, results of any length are returned.
 
         Raises:
-            MSSQLDriverException: A named parameter follows a positional one, or
-                the value cannot be converted or is out of range for *dbtype*.
+            MSSQLDriverException: A named parameter follows a positional one, a
+                positional one follows one that was left out, the connection is
+                closed, the procedure has already been executed, or the value cannot
+                be converted or is out of range for *dbtype*.
             TypeError: The value has the wrong Python type for *dbtype*.
             ValueError: SQL Server does not support the UTC offset of a datetime.
             MSSQLDatabaseException: DB-Library rejected the parameter.
@@ -3433,7 +3441,9 @@ cdef class MSSQLStoredProcedure:
         # An output parameter is always sent, as NULL, so that the server
         # sees it and later positional parameters keep their place.
         if dbtype in (SYBINTN, SYBBITN) and data == NULL:
-            if not output:
+            if not output and not null:
+                if not param_name:
+                    self.skipped_positional = True
                 return
             if dbtype == SYBINTN:
                 dbtype = SYBINT4
@@ -3522,17 +3532,23 @@ cdef class MSSQLStoredProcedure:
                 max_length = 1
                 length = 0 if (null or data == NULL) else 1
             else:
-                length = 1
+                length = 0 if null else 1
 
         if status != DBRPCRETURN:
             max_length = -1
 
         if param_name:
-            param_name_bytes = param_name.encode('ascii')
+            param_name_bytes = param_name.encode(self.conn.charset)
+            if b'\0' in param_name_bytes:
+                raise MSSQLDriverException('The name of a parameter cannot contain a NUL character')
             param_name_cstr = param_name_bytes
             if self.had_positional:
                 raise MSSQLDriverException('Cannot bind named parameter after positional')
         else:
+            if self.skipped_positional:
+                raise MSSQLDriverException(
+                    'Cannot bind a positional parameter after one that was left out '
+                    'because its value is None. Use null=True to send NULL')
             param_name_cstr = ''
             self.had_positional = True
 
@@ -3575,7 +3591,8 @@ cdef class MSSQLStoredProcedure:
 
         Raises:
             MSSQLDatabaseException: The server reported an error.
-            MSSQLDriverException: Another procedure call has been prepared on the
+            MSSQLDriverException: The connection is closed, the procedure has already
+                been executed, another procedure call has been prepared on the
                 connection, or the value of a decimal output parameter is not a
                 finite number; see :meth:`read_outputs`.
         """
@@ -3594,6 +3611,8 @@ cdef class MSSQLStoredProcedure:
         self.request_id = self.conn.request_count
         with nogil:
             rtc = dbrpcsend(self.dbproc)
+        # DB-Library has discarded the call.
+        self.conn.prepared_call = NULL
         check_cancel_and_raise(rtc, self.conn)
 
         # Wait for results to come back and return the return code, optionally
@@ -3708,8 +3727,12 @@ cdef void *_value_buffer(value) except NULL:
 
 
 cdef int assert_prepared(MSSQLStoredProcedure proc) except -1:
+    # close() frees the DBPROCESS.
+    assert_connected(proc.conn)
     # DB-Library adds parameters to the call prepared last, and sends that one.
     if proc.conn.prepared_call != <void *>proc:
+        if proc.request_id != 0:
+            raise MSSQLDriverException("The stored procedure call has already been executed")
         raise MSSQLDriverException("Another stored procedure call has been prepared")
     return 0
 

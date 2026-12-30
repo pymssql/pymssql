@@ -22,6 +22,18 @@
   - Rows that are dictionaries raise `TypeError`. Before, the names of the columns were
     stored instead of the values.
 
+- `MSSQLStoredProcedure`:
+
+  - Using it after its connection was closed raises `MSSQLDriverException` instead of
+    crashing Python.
+  - `bind()` raises `MSSQLDriverException` for a positional parameter after a `SQLINTN` or
+    `SQLBITN` one that was left out because its value is `None`. Before, the procedure got
+    the value in the place of the one left out.
+  - `bind(None, SQLINTN, null=True)` and `null=True` with `SQLBITN` send NULL. Before,
+    `null` was ignored.
+  - Names of parameters can have characters other than ASCII. A NUL character in the name
+    of a procedure or parameter raises `MSSQLDriverException` instead of ending the name.
+
 ## Version 2.6.1 - 2026-12-30 - Mikhail Terekhov
 
 ### General

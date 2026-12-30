@@ -150,6 +150,8 @@ cdef class MSSQLStoredProcedure:
     cdef char *procname
     cdef int param_count
     cdef bool had_positional
+    # Whether a positional parameter was left out because its value is None.
+    cdef bint skipped_positional
     cdef list output_indexes
     cdef list lob_output_indexes
     cdef set decimal_outputs
