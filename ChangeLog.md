@@ -21,6 +21,9 @@
     `InterfaceError`.
   - Rows that are dictionaries raise `TypeError`. Before, the names of the columns were
     stored instead of the values.
+  - With TDS 7.2 and older, looking up the column types no longer waits for other sessions
+    that have created a table and not committed yet. Before, two such copies could fail
+    with a deadlock (error 1205).
 
 - `MSSQLStoredProcedure`:
 

@@ -1132,6 +1132,24 @@ def test_bulk_copy_from_a_cursor_of_another_connection(copy_conn):
 
 
 @pytest.mark.mssql_server_required
+@pytest.mark.parametrize("prefix", ("#", ""))
+def test_bulk_copy_beside_an_uncommitted_new_table(prefix):
+    """Before TDS 7.3 the column lookup waited for new tables of other sessions."""
+    table, other_table = (f"{prefix}bulk_{uuid.uuid4().hex[:8]}" for _ in range(2))
+    # Two sessions with open transactions. Without a commit, the tables are gone when
+    # the connections close.
+    with pymssqlconn() as other, pymssqlconn(tds_version="7.2") as conn:
+        other.cursor().execute(f"CREATE TABLE {other_table} (a INT)")
+        cursor = conn.cursor()
+        cursor.execute(f"CREATE TABLE {table} (a INT, d DATETIME2(3))")
+        cursor.execute("SET LOCK_TIMEOUT 5000")
+        value = datetime.datetime(2024, 6, 15, 10, 20, 30, 123000)
+        conn.bulk_copy(table, [(1, value)])
+        assert _rows(conn, f"SELECT a, CONVERT(VARCHAR(30), d, 126) FROM {table}") == [
+            (1, "2024-06-15T10:20:30.123")]
+
+
+@pytest.mark.mssql_server_required
 def test_bulk_copy_rows_that_are_dictionaries(copy_conn):
     copy_conn.cursor().execute("CREATE TABLE #t (a VARCHAR(10))")
     with pytest.raises(TypeError, match="not a dictionary"):

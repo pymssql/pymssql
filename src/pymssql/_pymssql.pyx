@@ -198,12 +198,12 @@ BEGIN
             TYPE_NAME(COALESCE(c.system_type_id, r.system_type_id)) AS type_name,
             COALESCE(c.scale, r.scale) AS scale
         FROM sys.dm_exec_describe_first_result_set(@name, NULL, 1) AS r
-        LEFT JOIN (' + QUOTENAME(@db) + N'.sys.columns AS c
-            JOIN ' + QUOTENAME(@db) + N'.sys.objects AS o ON o.object_id = c.object_id
-            JOIN ' + QUOTENAME(@db) + N'.sys.schemas AS s ON s.schema_id = o.schema_id)
+        -- Do not search sys.objects for the table. That reads the rows of other
+        -- tables too, and waits for sessions that have not committed a new table.
+        LEFT JOIN ' + QUOTENAME(@db) + N'.sys.columns AS c
         ON r.source_database = @db
-            AND s.name = r.source_schema COLLATE Latin1_General_BIN2
-            AND o.name = r.source_table COLLATE Latin1_General_BIN2
+            AND c.object_id = OBJECT_ID(QUOTENAME(r.source_database) + N''.''
+                + QUOTENAME(r.source_schema) + N''.'' + QUOTENAME(r.source_table))
             AND c.name = r.source_column COLLATE Latin1_General_BIN2
         -- The key columns of the table under a view are added as hidden ones.
         WHERE r.system_type_id IS NOT NULL AND r.is_hidden = 0';
