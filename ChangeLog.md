@@ -1,6 +1,6 @@
 # Recent Changes
 
-## Version 2.6.1 - unreleased
+## Version 2.6.1 - 2026-12-30 - Mikhail Terekhov
 
 ### General
 
