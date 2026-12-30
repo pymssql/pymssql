@@ -831,6 +831,7 @@ cdef class Cursor:
                 it is ``None`` in :attr:`proc_params`, which has the other values,
                 and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
+            ValueError: SQL Server does not support the UTC offset of a datetime.
         """
         cdef _mssql.MSSQLConnection conn
 
@@ -853,7 +854,7 @@ cdef class Cursor:
 
                 db_type = _mssql.py2db_type(param_type, param_value)
                 # A date with no value is declared as DATE, which only exists
-                # from TDS 7.3; a date with a value is sent as text.
+                # from TDS 7.3. Before it, a date with a value is sent as text.
                 if db_type == _mssql.SQLDATE and param_value is None and conn.before_tds_7_3:
                     db_type = _mssql.SQLDATETIME
 
@@ -1278,8 +1279,9 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`_mssql.datetime2`.
             ``DATETIME`` and ``SMALLDATETIME`` do not accept microseconds:
-            ``execute()`` then fails for every datetime sent to these types, and
-            ``callproc()`` for those that are not whole milliseconds.
+            ``execute()`` then fails for every datetime sent to these types.
+            ``callproc()`` always sends the microseconds and does not have this
+            problem from TDS 7.3 on.
         packet_size (int): The network packet size to ask the server for, from
             4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
             on an encrypted connection. SQL Server limits a query to 65,535 packets,

@@ -313,10 +313,6 @@ fails with error 241 or 295, even if its microseconds are zero. Convert it to
     cursor.execute('INSERT INTO orders (created) VALUES (%s)', (value,))  # error 241
     cursor.execute('INSERT INTO orders (created) VALUES (CAST(%s AS DATETIME2))', (value,))
 
-With ``use_datetime2=True``, ``callproc()`` sends microseconds only if the value is not in
-whole milliseconds. Such a value fails with error 8114 for a ``DATETIME`` or
-``SMALLDATETIME`` parameter, so round it first.
-
 SQL Server then converts the string to the type it is used with: the type of the column
 it is inserted into, or of the column or expression it is compared with. The result
 depends on that type:
@@ -358,6 +354,27 @@ column that holds UTC times::
     Server treats a value of a type without an offset as UTC when it compares it with a
     ``DATETIMEOFFSET``. If the column holds local times, the query finds the wrong rows
     without any error.
+
+``callproc()`` does not send dates as text. A ``date`` is sent as ``DATE``, and a
+``datetime`` as ``DATETIME2`` or, if it has a time zone, as ``DATETIMEOFFSET``, always
+with microseconds. ``SET DATEFORMAT`` has no effect on them. SQL Server converts them to
+the type of the parameter:
+
+- ``DATETIME`` and ``SMALLDATETIME`` parameters get the rounded value.
+- Types without a time zone get the local date and time of the value.
+- ``TEXT``, ``NTEXT`` and ``XML`` parameters fail with error 206. Pass a string to them.
+
+``pymssql.output(datetime, value)`` returns a value of the type that was sent:
+
+- If *value* has a time zone, the result has one too. Its UTC offset is zero if the type
+  of the parameter has no time zone.
+- ``DATETIME`` stores multiples of 1/300 second. The result of such a parameter has the
+  microseconds of that fraction, for example ``.996666`` where a query returns
+  ``.997000``. Allow for a difference of less than a millisecond when you compare them.
+
+Before TDS 7.3 ``callproc()`` sends text such as ``'2024-03-29T01:02:03.123145-05:00'``. A
+``DATETIME`` or ``SMALLDATETIME`` parameter then fails with error 8114 if the value has a
+UTC offset other than zero or is not in whole milliseconds.
 
 Error details
 =============

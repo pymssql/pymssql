@@ -258,8 +258,9 @@ class MSSQLConnection:
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`datetime2`.
             ``DATETIME`` and ``SMALLDATETIME`` do not accept microseconds:
-            ``execute()`` then fails for every datetime sent to these types, and
-            ``callproc()`` for those that are not whole milliseconds.
+            ``execute()`` then fails for every datetime sent to these types.
+            ``callproc()`` always sends the microseconds and does not have this
+            problem from TDS 7.3 on.
         conn_properties (str | Iterable[str]): SQL queries to send to the server
             after the connection is established. An iterable is joined with
             spaces. When ``None``, the default is:
@@ -882,7 +883,10 @@ class MSSQLStoredProcedure:
                 ``SQLMONEY4``, ``SQLMONEYN``, ``SQLNUMERIC``, ``SQLREAL``,
                 ``SQLTEXT``, ``SQLVARBINARY``, ``SQLVARCHAR``, ``SQLUUID``,
                 ``SQLDATE``, ``SQLTIME``, ``SQLDATETIME2`` or
-                ``SQLDATETIMEOFFSET``. Input values too long for the type are sent
+                ``SQLDATETIMEOFFSET``. From TDS 7.3 on, a :class:`datetime.datetime`
+                is sent as DATETIME2, or as DATETIMEOFFSET if it has a time zone,
+                whichever of the date and time types is given; older versions send
+                it as text. Input values too long for the type are sent
                 as NTEXT, TEXT or IMAGE, which SQL Server converts to the type of
                 the parameter, except ``sql_variant``.
             param_name (str): The name of the parameter, in ``"@name"`` form.
@@ -909,6 +913,7 @@ class MSSQLStoredProcedure:
             MSSQLDriverException: A named parameter follows a positional one, or
                 the value cannot be converted or is out of range for *dbtype*.
             TypeError: The value has the wrong Python type for *dbtype*.
+            ValueError: SQL Server does not support the UTC offset of a datetime.
             MSSQLDatabaseException: DB-Library rejected the parameter.
         """
         ...

@@ -486,6 +486,7 @@ class Cursor(Generic[_Row]):
                 it is ``None`` in :attr:`proc_params`, which has the other values,
                 and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
+            ValueError: SQL Server does not support the UTC offset of a datetime.
         """
         ...
 
@@ -779,8 +780,9 @@ def connect(
             instead of milliseconds, as ``DATETIME`` accepts. See
             :class:`_mssql.datetime2`.
             ``DATETIME`` and ``SMALLDATETIME`` do not accept microseconds:
-            ``execute()`` then fails for every datetime sent to these types, and
-            ``callproc()`` for those that are not whole milliseconds.
+            ``execute()`` then fails for every datetime sent to these types.
+            ``callproc()`` always sends the microseconds and does not have this
+            problem from TDS 7.3 on.
         packet_size (int): The network packet size to ask the server for, from
             4096 to 32767 bytes. The server may use a smaller one, e.g. about 16 KB
             on an encrypted connection. SQL Server limits a query to 65,535 packets,

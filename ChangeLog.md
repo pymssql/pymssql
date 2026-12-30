@@ -14,6 +14,23 @@
 - `MSSQLStoredProcedure.bind()`: results of `SQLTEXT` and `SQLIMAGE` output parameters are
   no longer mixed up with the results of other output parameters.
 
+- Stored procedures no longer change these values without an error:
+
+  - A `datetime` keeps its time zone and its microseconds, whatever `use_datetime2` is. It
+    is sent as `DATETIME2` or `DATETIMEOFFSET` instead of text.
+  - With `SET DATEFORMAT dmy`, or a language that uses it, the day and the month of a
+    `date` or `datetime` are no longer swapped in `DATETIME` and `SMALLDATETIME`
+    parameters.
+  - A string is no longer cut at the first NUL character.
+  - An empty string or binary result is returned as `''` or `b''` instead of `None`.
+
+  Because of this, `varchar` parameters get dates like `2024-05-06 10:20:01.1234560`,
+  `sql_variant` parameters get a date type instead of text, `text`, `ntext` and `xml`
+  parameters no longer accept dates, and `output(datetime, value)` and
+  `output(date, value)` return a `datetime` or `date` instead of text. Before TDS 7.3
+  dates are still sent as text, and `DATETIME` parameters reject a UTC offset other than
+  zero and values that are not in whole milliseconds.
+
 - Add `convert_charset` to `pymssql.connect()` and `_mssql.connect()`. With
   `convert_charset=False` text is decoded with `charset`, as before 2.5.0. Use it if a
   Sybase server reports another character set than the one the stored text is in, e.g.

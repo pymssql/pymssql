@@ -340,23 +340,21 @@ class TestDateTimeConversion:
     @pytest.mark.parametrize('dbtype', ('date', 'datetime'))
     def test_date_output_callproc_with_initial_value(self, dbtype):
         with pymssqlconn() as conn, stored_proc(conn._conn, dbtype) as proc_name:
-            # SQL Server formats DATETIME text according to the session language.
-            expected = conn._conn.execute_scalar(
-                f"SELECT CONVERT(varchar(30), CAST('20090827' AS {dbtype}))")
             retval = conn.cursor().callproc(proc_name, (
                 datetime.date(2009, 8, 27),
                 pymssql.output(datetime.date, datetime.date(2000, 1, 1))))
-            assert type(retval[1]) is str
-            assert retval[1] == expected
+            assert type(retval[1]) is datetime.date
+            assert retval[1] == datetime.date(2009, 8, 27)
 
-    def test_datetime_output_callproc_with_initial_value(self):
+    # DATETIME stores multiples of 1/300 second.
+    @pytest.mark.parametrize('microsecond, expected', (
+        (120000, 120000), (123456, 123333), (997000, 996666)))
+    def test_datetime_output_callproc_with_initial_value(self, microsecond, expected):
         with pymssqlconn() as conn, stored_proc(conn._conn, 'datetime') as proc_name:
-            value = datetime.datetime(2024, 6, 15, 12, 34, 0, 123456)
-            expected = conn._conn.execute_scalar(
-                "SELECT CONVERT(varchar(30), CAST('2024-06-15T12:34:00' AS datetime))")
+            value = datetime.datetime(2024, 6, 15, 12, 34, 0, microsecond)
             retval = conn.cursor().callproc(proc_name, (
                 value, pymssql.output(datetime.datetime, datetime.datetime(2000, 1, 1))))
-            assert retval[1] == expected
+            assert retval[1] == value.replace(microsecond=expected)
 
     @pytest.mark.parametrize('use_datetime2, value', (
         (False, datetime.datetime(1752, 12, 31, 12, 34, 56, 1000)),
