@@ -1196,7 +1196,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
         host='', appname=None, port='1433', encryption=None, read_only=False,
         conn_properties=None, autocommit=False, tds_version=None,
         use_datetime2=False,
-        arraysize=1, packet_size=None, server_side_params=False):
+        arraysize=1, packet_size=None, server_side_params=False,
+        convert_charset=True):
     r"""Open a connection to the database.
 
     In most cases you will want to pass keyword arguments rather than positional
@@ -1295,6 +1296,16 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
             later. Some queries behave differently with it; see the
             :doc:`examples </pymssql_examples>`. It can be changed later with
             :attr:`Connection.server_side_params`.
+        convert_charset (bool): Whether FreeTDS converts text from the character set
+            that the server reports. Set it to ``False`` if a Sybase server reports
+            another character set than the one the stored text is in, e.g. ``iso_1``
+            for KOI8-R text. The server is then not asked for its character set, and
+            text is sent and read in *charset*. Give the one of the stored text: with
+            the default, ``UTF-8``, reading other text can raise
+            ``UnicodeDecodeError``. Characters that *charset* does not have are lost
+            or raise an error. Leave it ``True`` (the default) for SQL Server:
+            without it ``bulk_copy()`` stores text in ``char``, ``varchar`` and
+            ``text`` columns in *charset*, even if their collation uses another one.
 
     Returns:
         Connection: The new connection.
@@ -1344,6 +1355,9 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
 
     .. versionadded:: 2.5.1
         The *server_side_params* parameter.
+
+    .. versionadded:: 2.6.1
+        The *convert_charset* parameter.
     """
 
     # set the login timeout
@@ -1372,7 +1386,8 @@ def connect(server='.', user=None, password=None, database='', timeout=0,
                               use_datetime2=use_datetime2,
                               conn_properties=conn_properties,
                               packet_size=packet_size,
-                              server_side_params=server_side_params)
+                              server_side_params=server_side_params,
+                              convert_charset=convert_charset)
 
     except _mssql.MSSQLDatabaseException, e:
         raise _database_error(OperationalError, e, e.args)

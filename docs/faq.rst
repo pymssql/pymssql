@@ -131,6 +131,19 @@ following:
   test connection using ``tsql`` utility which can be found in FreeTDS package.
   See :doc:`FreeTDS Configuration </freetds>` for more info,
 
+Text from a Sybase server has wrong characters
+==============================================
+
+Since version 2.5.0 FreeTDS converts text from the character set that the server reports.
+If the server reports ``iso_1`` but the stored text is in KOI8-R, for example,
+``Костычева`` is returned as ``ëÏÓÔÙÞÅ×Á``. ``sp_helpsort`` shows the character set of the
+server.
+
+Turn the conversion off and give the character set of the stored text::
+
+    conn = pymssql.connect(server, user, password, database,
+                           charset='KOI8-R', convert_charset=False)
+
 Returned dates are not correct
 ==============================
 

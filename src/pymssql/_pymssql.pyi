@@ -697,6 +697,7 @@ def connect(
     arraysize: int = ...,
     packet_size: int | None = ...,
     server_side_params: bool = ...,
+    convert_charset: bool = ...,
 ) -> Connection[TupleRow]:
     r"""Open a connection to the database.
 
@@ -796,6 +797,16 @@ def connect(
             later. Some queries behave differently with it; see the
             :doc:`examples </pymssql_examples>`. It can be changed later with
             :attr:`Connection.server_side_params`.
+        convert_charset (bool): Whether FreeTDS converts text from the character set
+            that the server reports. Set it to ``False`` if a Sybase server reports
+            another character set than the one the stored text is in, e.g. ``iso_1``
+            for KOI8-R text. The server is then not asked for its character set, and
+            text is sent and read in *charset*. Give the one of the stored text: with
+            the default, ``UTF-8``, reading other text can raise
+            ``UnicodeDecodeError``. Characters that *charset* does not have are lost
+            or raise an error. Leave it ``True`` (the default) for SQL Server:
+            without it ``bulk_copy()`` stores text in ``char``, ``varchar`` and
+            ``text`` columns in *charset*, even if their collation uses another one.
 
     Returns:
         Connection: The new connection.
@@ -845,6 +856,9 @@ def connect(
 
     .. versionadded:: 2.5.1
         The *server_side_params* parameter.
+
+    .. versionadded:: 2.6.1
+        The *convert_charset* parameter.
     """
     ...
 
@@ -870,6 +884,7 @@ def connect(
     arraysize: int = ...,
     packet_size: int | None = ...,
     server_side_params: bool = ...,
+    convert_charset: bool = ...,
 ) -> Connection[DictRow]: ...
 @overload
 def connect(
@@ -894,6 +909,7 @@ def connect(
     arraysize: int = ...,
     packet_size: int | None = ...,
     server_side_params: bool = ...,
+    convert_charset: bool = ...,
 ) -> Connection[DictRow]: ...
 
 def get_max_connections() -> int:

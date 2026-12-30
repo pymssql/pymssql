@@ -14,6 +14,11 @@
 - `MSSQLStoredProcedure.bind()`: results of `SQLTEXT` and `SQLIMAGE` output parameters are
   no longer mixed up with the results of other output parameters.
 
+- Add `convert_charset` to `pymssql.connect()` and `_mssql.connect()`. With
+  `convert_charset=False` text is decoded with `charset`, as before 2.5.0. Use it if a
+  Sybase server reports another character set than the one the stored text is in, e.g.
+  `iso_1` for KOI8-R text, which 2.5.0 and 2.6.0 return as wrong characters (#1051).
+
 ## Version 2.6.0 - 2026-12-28 - Mikhail Terekhov
 
 ### General

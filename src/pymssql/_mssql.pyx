@@ -1220,6 +1220,16 @@ cdef class MSSQLConnection:
             server never reads them as SQL. When ``False`` (the default), pymssql
             quotes the values and puts them into the SQL text. It needs TDS 7.2 or
             later. See :attr:`MSSQLConnection.server_side_params`.
+        convert_charset (bool): Whether FreeTDS converts text from the character set
+            that the server reports. Set it to ``False`` if a Sybase server reports
+            another character set than the one the stored text is in, e.g. ``iso_1``
+            for KOI8-R text. The server is then not asked for its character set, and
+            text is sent and read in *charset*. Give the one of the stored text: with
+            the default, ``UTF-8``, reading other text can raise
+            ``UnicodeDecodeError``. Characters that *charset* does not have are lost
+            or raise an error. Leave it ``True`` (the default) for SQL Server:
+            without it ``bulk_copy()`` stores text in ``char``, ``varchar`` and
+            ``text`` columns in *charset*, even if their collation uses another one.
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
@@ -1261,13 +1271,17 @@ cdef class MSSQLConnection:
 
     .. versionadded:: 2.5.1
         The *server_side_params* parameter.
+
+    .. versionadded:: 2.6.1
+        The *convert_charset* parameter.
     """
 
     property charset:
         """str: The character set name used to exchange data with FreeTDS, or ``None``.
 
-        This is the one passed to the constructor, or ``UTF-8`` if FreeTDS is able
-        to convert data to the encoding of the columns.
+        This is ``UTF-8``, or the one passed to the constructor if *convert_charset*
+        is false or FreeTDS is not able to convert data to the encoding of the
+        columns.
         """
 
         def __get__(self):
@@ -1519,7 +1533,7 @@ cdef class MSSQLConnection:
                         tds_version=None, encryption=None, read_only=False,
                         use_datetime2=False,
                         conn_properties=None, packet_size=None,
-                        server_side_params=False):
+                        server_side_params=False, convert_charset=True):
         log("_mssql.MSSQLConnection.__init__()")
 
         cdef LOGINREC *login
@@ -1597,9 +1611,11 @@ cdef class MSSQLConnection:
                     log("failed to apply FreeTDS encryption level\n")
                     raise MSSQLDriverException("DBSETLENCRYPTION() failed")
 
-            # Let FreeTDS convert to the encoding of the columns, if supported
-            if DBSETLCHARCONV(login, 1) == SUCCEED:
-                self.encode_utf16 = False
+            # Let FreeTDS convert to the encoding of the columns, if supported.
+            # Without it a Sybase server does not report its character set, and
+            # FreeTDS passes the text through unchanged (#1051).
+            if DBSETLCHARCONV(login, 1 if convert_charset else 0) == SUCCEED:
+                self.encode_utf16 = not convert_charset
                 # There is no way to ask FreeTDS if dbrpcparam() accepts
                 # uniqueidentifier values, but releases supporting this option
                 # have also the fix for it.

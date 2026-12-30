@@ -287,6 +287,16 @@ class MSSQLConnection:
             server never reads them as SQL. When ``False`` (the default), pymssql
             quotes the values and puts them into the SQL text. It needs TDS 7.2 or
             later. See :attr:`MSSQLConnection.server_side_params`.
+        convert_charset (bool): Whether FreeTDS converts text from the character set
+            that the server reports. Set it to ``False`` if a Sybase server reports
+            another character set than the one the stored text is in, e.g. ``iso_1``
+            for KOI8-R text. The server is then not asked for its character set, and
+            text is sent and read in *charset*. Give the one of the stored text: with
+            the default, ``UTF-8``, reading other text can raise
+            ``UnicodeDecodeError``. Characters that *charset* does not have are lost
+            or raise an error. Leave it ``True`` (the default) for SQL Server:
+            without it ``bulk_copy()`` stores text in ``char``, ``varchar`` and
+            ``text`` columns in *charset*, even if their collation uses another one.
 
     Raises:
         ValueError: *encryption* is not one of the supported values.
@@ -328,6 +338,9 @@ class MSSQLConnection:
 
     .. versionadded:: 2.5.1
         The *server_side_params* parameter.
+
+    .. versionadded:: 2.6.1
+        The *convert_charset* parameter.
     """
 
     debug_queries: bool
@@ -335,8 +348,9 @@ class MSSQLConnection:
     def charset(self) -> str | None:
         """str: The character set name used to exchange data with FreeTDS, or ``None``.
 
-        This is the one passed to the constructor, or ``UTF-8`` if FreeTDS is able
-        to convert data to the encoding of the columns.
+        This is ``UTF-8``, or the one passed to the constructor if *convert_charset*
+        is false or FreeTDS is not able to convert data to the encoding of the
+        columns.
         """
         ...
 
@@ -481,6 +495,7 @@ class MSSQLConnection:
         conn_properties: str | list[str] | None = None,
         packet_size: int | None = None,
         server_side_params: bool = False,
+        convert_charset: bool = True,
     ) -> None: ...
     def __dealloc__(self) -> None: ...
     def __enter__(self) -> MSSQLConnection:
@@ -995,6 +1010,7 @@ def connect(
     conn_properties: str | list[str] | None = None,
     packet_size: int | None = None,
     server_side_params: bool = False,
+    convert_charset: bool = True,
 ) -> MSSQLConnection:
     """Create a :class:`MSSQLConnection`; accepts its arguments.
 
