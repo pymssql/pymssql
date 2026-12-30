@@ -1,5 +1,27 @@
 # Recent Changes
 
+## Version 2.6.2 - unreleased
+
+### General
+
+- `Connection.bulk_copy()`:
+
+  - An error that interrupts the rows, such as a value that cannot be converted, now
+    closes the connection. Before, the next query failed, and each query after it could
+    get the results of the query before it.
+  - `tablock`, `check_constraints` and `fire_triggers` can be combined. Before, only the
+    last of them was used, so `check_constraints=True, fire_triggers=True` did not check
+    the constraints.
+  - A row with fewer values than the row before it gets NULL for the missing ones. Before,
+    memory that was already free was sent, or the copy failed.
+  - Copying no rows, or `batch_size=0`, no longer fails with "Unknown error".
+  - Other threads can run while a row is sent. Before, a copy that waited for a lock held
+    by another connection of the same process could freeze the process.
+  - `elements` that use the same connection, such as one of its cursors, raise
+    `InterfaceError`.
+  - Rows that are dictionaries raise `TypeError`. Before, the names of the columns were
+    stored instead of the values.
+
 ## Version 2.6.1 - 2026-12-30 - Mikhail Terekhov
 
 ### General

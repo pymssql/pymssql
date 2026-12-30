@@ -2205,7 +2205,7 @@ cdef class MSSQLConnection:
             else:
                 value = self.input_to_client(value)
 
-            strValue = <char *>PyMem_Malloc(len(value) + 1)
+            strValue = <char *>_value_buffer(value)
             tmp = value
             memcpy(strValue, tmp, len(value))
             strValue[ len(value) ] = b'\0';
@@ -2218,7 +2218,7 @@ cdef class MSSQLConnection:
                 raise TypeError('value can only be bytes or bytearray')
 
             # bcp_bind() needs the extra NUL byte to send an empty value.
-            binValue = <BYTE *>PyMem_Malloc(len(value) + 1)
+            binValue = <BYTE *>_value_buffer(value)
             memcpy(binValue, <char *>value, len(value))
             binValue[ len(value) ] = 0
             length[0] = len(value)
@@ -3096,6 +3096,8 @@ cdef class MSSQLConnection:
 
         # A bulk copy sets SCOPE_IDENTITY().
         self._identity_by_rpc = False
+        self.bcp_open = False
+        self.bcp_bound = 0
 
         table_name_bytes = ensure_bytes(self.input_to_client(table_name), self.charset)
         table_name_cstr = table_name_bytes
@@ -3118,7 +3120,7 @@ cdef class MSSQLConnection:
         cdef DBPROCESS *dbproc = self.dbproc
         cdef RETCODE rtc
 
-        log("_mssql.MSSQLBCPContext.bcp_keep_identity() [FIX]")
+        log("_mssql.MSSQLBCPContext.bcp_keep_identity()")
 
         with nogil:
             rtc = bcp_control(dbproc, BCPKEEPIDENTITY, 1)
@@ -3170,10 +3172,14 @@ cdef class MSSQLConnection:
 
         log("_mssql.MSSQLBCPContext.bcp_batch()")
 
+        # The rows end here, also if the server rejects them.
+        self.bcp_open = False
         with nogil:
             rows_inserted = bcp_batch(dbproc)
         if rows_inserted == -1:
             raise_MSSQLDatabaseException(self)
+        # bcp_batch() has started the next batch.
+        self.bcp_open = True
 
     cpdef bcp_sendrow(self, object element, object column_ids, dict column_types, dict column_scales):
         """Send one row of a bulk copy; used by ``pymssql.Connection.bulk_copy``.
@@ -3185,6 +3191,8 @@ cdef class MSSQLConnection:
         cdef int length = len(element)
         cdef int idx = -1
         cdef BYTE **datas = NULL
+        cdef BYTE *no_data = NULL
+        cdef bint first
         cdef int db_type = -1
         cdef int is_none = -1
         cdef int column_id = -1
@@ -3192,6 +3200,10 @@ cdef class MSSQLConnection:
         cdef object target
 
         log("_mssql.MSSQLBCPContext.bcp_sendrow()")
+
+        # The iterator may have closed the connection.
+        if not self._connected:
+            raise MSSQLDriverException("Not connected to any MS SQL server")
 
         try:
             datas = <BYTE**> PyMem_Calloc(length, sizeof(BYTE *))
@@ -3227,12 +3239,27 @@ cdef class MSSQLConnection:
                         if self.encode_utf16 and isinstance(bind_value, unicode):
                             target = column_types.get(column_id)
                             if target in UNICODE_TYPES or (self.before_tds_7_3 and target in TDS_7_3_TYPES):
-                                log("_mssql.MSSQLBCPContext.bcp_sendrow() [FIX] UTF-16LE for Unicode column %d", column_id)
+                                log("_mssql.MSSQLBCPContext.bcp_sendrow() UTF-16LE for Unicode column %d", column_id)
                                 bind_value = _utf_16_le_encode(bind_value)[0]
                         is_none = 0
                     self.bcp_bind(bind_value, is_none, db_type, column_id, &datas[idx])
-                rtc = bcp_sendrow(dbproc)
 
+                # FreeTDS keeps the addresses of the previous row, whose memory is
+                # free now. Send NULL for the columns that this row has no value for.
+                for idx in range(length, self.bcp_bound):
+                    column_id = idx + 1 if column_ids is None else column_ids[idx]
+                    self.bcp_bind(None, 1, 0, column_id, &no_data)
+                self.bcp_bound = length
+
+                # It can wait for the server, e.g. for a lock.
+                first = not self.bcp_open
+                self.bcp_open = True
+                with nogil:
+                    rtc = bcp_sendrow(dbproc)
+                if rtc == FAIL and first and any(
+                        [message[1] > 10 for message in self.messages]):
+                    # The server has refused the copy, so it waits for no rows.
+                    self.bcp_open = False
                 check_cancel_and_raise(rtc, self)
             finally:
                 for idx in range(0, length):
@@ -3246,6 +3273,8 @@ cdef class MSSQLConnection:
 
         log("_mssql.MSSQLBCPContext.bcp_done()")
 
+        # The rows end here, also if the server rejects them.
+        self.bcp_open = False
         with nogil:
             rows_inserted = bcp_done(dbproc)
 
@@ -3666,6 +3695,18 @@ cdef _text_to_decimal(str text):
     return value if value.is_finite() else None
 
 
+cdef void *_value_buffer(value) except NULL:
+    """Allocate memory for bytes or a bytearray and a NUL byte after it."""
+    cdef void *buffer
+    # DB-Library takes the length as an int.
+    if len(value) > MAX_INT:
+        raise MSSQLDriverException("A value is larger than 2 GB")
+    buffer = PyMem_Malloc(len(value) + 1)
+    if buffer == NULL:
+        raise MemoryError()
+    return buffer
+
+
 cdef int assert_prepared(MSSQLStoredProcedure proc) except -1:
     # DB-Library adds parameters to the call prepared last, and sends that one.
     if proc.conn.prepared_call != <void *>proc:
@@ -3770,6 +3811,8 @@ cdef void assert_connected(MSSQLConnection conn) except *:
     log("_mssql.assert_connected()")
     if not conn._connected:
         raise MSSQLDriverException("Not connected to any MS SQL server")
+    if conn.bcp_active:
+        raise MSSQLDriverException("The connection is in use by bulk_copy()")
 
 cdef inline BYTE *get_data(DBPROCESS *dbproc, int row_info, int col) nogil:
     return dbdata(dbproc, col) if row_info == REG_ROW else \

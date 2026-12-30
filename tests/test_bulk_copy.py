@@ -6,6 +6,8 @@ Test bulk copy.
 import unittest
 import datetime
 import decimal
+import threading
+import time
 import uuid
 
 import pytest
@@ -951,3 +953,234 @@ def test_bulk_copy_dates_around_leap_days(text_conn):
         cursor.execute("SELECT COUNT(*) FROM #dates WHERE d = CONVERT(DATE, s, 23) "
                        "AND dt2 = CONVERT(DATETIME2, s + 'T01:02:03.456789', 126)")
         assert cursor.fetchone() == (len(days),)
+
+
+@pytest.fixture
+def copy_conn():
+    conn = pymssqlconn(autocommit=True)
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def copy_table(copy_conn):
+    """A table with a constraint and a trigger, which temporary tables cannot have."""
+    name = f"bulk_{uuid.uuid4().hex[:8]}"
+    cursor = copy_conn.cursor()
+    cursor.execute(f"CREATE TABLE {name} (a INT CHECK (a > 0), b VARCHAR(50))")
+    cursor.execute(f"CREATE TABLE {name}_log (a INT)")
+    cursor.execute(f"CREATE TRIGGER {name}_trigger ON {name} AFTER INSERT AS "
+                   f"INSERT {name}_log SELECT a FROM inserted")
+    yield name
+    # The test may have closed copy_conn.
+    with pymssqlconn(autocommit=True) as conn:
+        conn.cursor().execute(f"DROP TABLE {name}, {name}_log")
+
+
+def _rows(conn, query):
+    with conn.cursor() as cursor:
+        cursor.execute(query)
+        return cursor.fetchall()
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("tablock", (False, True))
+@pytest.mark.parametrize("check_constraints", (False, True))
+@pytest.mark.parametrize("fire_triggers", (False, True))
+def test_bulk_copy_hints_can_be_combined(copy_conn, copy_table, tablock, check_constraints,
+                                         fire_triggers):
+    hints = dict(tablock=tablock, check_constraints=check_constraints,
+                 fire_triggers=fire_triggers)
+    copy_conn.bulk_copy(copy_table, [(1, "x")], **hints)
+    assert _rows(copy_conn, f"SELECT a FROM {copy_table}_log") == [(1,)] * fire_triggers
+
+    if check_constraints:
+        with pytest.raises(_mssql.MSSQLDatabaseException) as excinfo:
+            copy_conn.bulk_copy(copy_table, [(-1, "x")], **hints)
+        assert excinfo.value.number == 547
+    else:
+        copy_conn.bulk_copy(copy_table, [(-1, "x")], **hints)
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("column_ids", (None, [1, 2, 3]))
+def test_bulk_copy_rows_with_fewer_values(copy_conn, column_ids):
+    copy_conn.cursor().execute("CREATE TABLE #t (a INT, b VARCHAR(MAX), c INT)")
+    copy_conn.bulk_copy("#t", [(1, "A" * 3000, 7), (2,), (3, "B" * 3000, 8), (4, "C")],
+                        column_ids=column_ids)
+    assert _rows(copy_conn, "SELECT * FROM #t ORDER BY a") == [
+        (1, "A" * 3000, 7), (2, None, None), (3, "B" * 3000, 8), (4, "C", None)]
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("rows", ([], [(1,), (2,), (3,)]))
+@pytest.mark.parametrize("batch_size", (None, -1, 0, 1, 3, 1000))
+def test_bulk_copy_batch_sizes(copy_conn, rows, batch_size):
+    copy_conn.cursor().execute("CREATE TABLE #t (a INT)")
+    copy_conn.bulk_copy("#t", iter(rows), batch_size=batch_size)
+    assert _rows(copy_conn, "SELECT a FROM #t ORDER BY a") == rows
+
+
+def _failing_rows(last):
+    yield (1, "x")
+    yield (2, "x")
+    if last is None:
+        raise RuntimeError("no more rows")
+    yield last
+
+
+@pytest.mark.mssql_server_required
+@pytest.mark.parametrize("batch_size", (1, 2, 1000))
+@pytest.mark.parametrize("last, error", (
+    (None, RuntimeError),
+    ((object(), "x"), _mssql.MSSQLDriverException),
+    (("not a number", "x"), _mssql.MSSQLDatabaseException),
+    ((3, "x", 5), _mssql.MSSQLDatabaseException),
+))
+def test_bulk_copy_interrupted_rows_close_the_connection(copy_conn, copy_table, batch_size,
+                                                         last, error):
+    """Later queries got the results of the queries before them."""
+    with pytest.raises(error):
+        copy_conn.bulk_copy(copy_table, _failing_rows(last), batch_size=batch_size)
+    for _ in range(3):
+        with pytest.raises(pymssql.InterfaceError, match="Connection is closed"):
+            _rows(copy_conn, "SELECT 1")
+
+    # The connection of the fixture is closed.
+    with pymssqlconn() as conn:
+        copied = _rows(conn, f"SELECT COUNT(*) FROM {copy_table}")[0][0]
+    # Finished batches stay, as autocommit is on. A batch is finished when the next row
+    # arrives, which does not happen if the iterator fails.
+    given = 2 if last is None else 3
+    assert copied == (given - 1) // batch_size * batch_size
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_interrupted_rows_roll_back(copy_table):
+    # Not copy_conn, which has autocommit on.
+    with pymssqlconn() as conn:
+        conn.cursor().execute(f"INSERT {copy_table} VALUES (1, 'x')")
+        with pytest.raises(RuntimeError):
+            conn.bulk_copy(copy_table, _failing_rows(None), batch_size=1)
+        with pytest.raises(pymssql.InterfaceError, match="Connection is closed"):
+            conn.rollback()
+        conn.close()
+    with pymssqlconn() as conn:
+        assert _rows(conn, f"SELECT COUNT(*) FROM {copy_table}") == [(0,)]
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_rejected_batch_keeps_the_connection(copy_conn):
+    copy_conn.cursor().execute("CREATE TABLE #t (a INT PRIMARY KEY)")
+    with pytest.raises(_mssql.MSSQLDatabaseException) as excinfo:
+        copy_conn.bulk_copy("#t", [(1,), (2,), (2,), (2,), (3,)], batch_size=2)
+    assert excinfo.value.number == 2627
+    assert _rows(copy_conn, "SELECT a FROM #t ORDER BY a") == [(1,), (2,)]
+    copy_conn.bulk_copy("#t", [(3,)])
+    assert _rows(copy_conn, "SELECT a FROM #t ORDER BY a") == [(1,), (2,), (3,)]
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_rejected_by_the_server_keeps_the_connection():
+    name = f"bulk_{uuid.uuid4().hex[:8]}"
+    with pymssqlconn() as conn:
+        # Without a commit, the table and the user are gone when the connection closes.
+        cursor = conn.cursor()
+        cursor.execute(f"CREATE TABLE {name} (a INT)")
+        cursor.execute(f"CREATE USER {name}_user WITHOUT LOGIN")
+        cursor.execute(f"GRANT SELECT ON {name} TO {name}_user")
+        cursor.execute(f"EXECUTE AS USER = '{name}_user'")
+        with pytest.raises(_mssql.MSSQLDatabaseException) as excinfo:
+            conn.bulk_copy(name, [(2,)])
+        assert excinfo.value.number == 229
+        assert _rows(conn, "SELECT 5, @@TRANCOUNT") == [(5, 1)]
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_connection_closed_by_the_iterator(copy_conn):
+    copy_conn.cursor().execute("CREATE TABLE #t (a INT)")
+
+    def rows():
+        yield (1,)
+        copy_conn.close()
+        yield (2,)
+
+    with pytest.raises(_mssql.MSSQLDriverException, match="Not connected"):
+        copy_conn.bulk_copy("#t", rows())
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_from_a_cursor_of_the_same_connection(copy_conn):
+    copy_conn.cursor().execute("CREATE TABLE #t (a INT)")
+    cursor = copy_conn.cursor()
+    cursor.execute("SELECT 1 UNION ALL SELECT 2")
+    with pytest.raises(pymssql.InterfaceError, match="in use by bulk_copy"):
+        copy_conn.bulk_copy("#t", cursor)
+    # Nothing has been sent.
+    assert _rows(copy_conn, "SELECT COUNT(*) FROM #t") == [(0,)]
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_from_a_cursor_of_another_connection(copy_conn):
+    copy_conn.cursor().execute("CREATE TABLE #t (a INT)")
+    # The rows must come from a second connection.
+    with pymssqlconn() as source:
+        cursor = source.cursor()
+        cursor.execute("SELECT 1 UNION ALL SELECT 2")
+        copy_conn.bulk_copy("#t", cursor)
+    assert _rows(copy_conn, "SELECT a FROM #t ORDER BY a") == [(1,), (2,)]
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_rows_that_are_dictionaries(copy_conn):
+    copy_conn.cursor().execute("CREATE TABLE #t (a VARCHAR(10))")
+    with pytest.raises(TypeError, match="not a dictionary"):
+        copy_conn.bulk_copy("#t", [{"a": "x"}])
+    assert _rows(copy_conn, "SELECT a FROM #t") == []
+
+
+@pytest.mark.mssql_server_required
+def test_bulk_copy_value_larger_than_2_gb(copy_conn):
+    copy_conn.cursor().execute("CREATE TABLE #t (a VARBINARY(MAX))")
+    with pytest.raises(_mssql.MSSQLDriverException, match="larger than 2 GB"):
+        copy_conn.bulk_copy("#t", [(bytes(2 ** 31),)])
+
+
+@pytest.mark.slow
+@pytest.mark.mssql_server_required
+def test_bulk_copy_lets_other_threads_run(copy_conn):
+    name = f"bulk_{uuid.uuid4().hex[:8]}"
+    copy_conn.cursor().execute(f"CREATE TABLE {name} (a VARCHAR(8000))")
+    locked = threading.Event()
+
+    def hold_lock():
+        with pymssqlconn(autocommit=True) as conn:
+            cursor = conn.cursor()
+            cursor.execute(f"BEGIN TRAN; SELECT * FROM {name} WITH (TABLOCKX, HOLDLOCK)")
+            cursor.fetchall()
+            locked.set()
+            # The server ends the wait, so a copy that blocks all threads ends too.
+            cursor.execute("WAITFOR DELAY '00:00:02'; COMMIT")
+
+    def copy():
+        copy_conn.bulk_copy(name, [("x" * 8000,)] * 4000, batch_size=None)
+
+    threads = [threading.Thread(target=hold_lock), threading.Thread(target=copy)]
+    threads[0].start()
+    try:
+        assert locked.wait(10)
+        threads[1].start()
+        longest = 0
+        last = time.monotonic()
+        while threads[1].is_alive():
+            time.sleep(0.01)
+            now = time.monotonic()
+            longest = max(longest, now - last)
+            last = now
+    finally:
+        for thread in threads:
+            if thread.ident is not None:
+                thread.join()
+        with pymssqlconn(autocommit=True) as conn:
+            conn.cursor().execute(f"DROP TABLE {name}")
+    assert longest < 1

@@ -35,6 +35,14 @@ cdef class MSSQLConnection:
     cdef bint before_tds_7_3
     # The MSSQLStoredProcedure prepared last; only compared, never dereferenced.
     cdef void *prepared_call
+    # Whether bulk_copy() reads rows from the application, which must not use the
+    # connection meanwhile.
+    cdef bint bcp_active
+    # Whether the server waits for more rows of a bulk copy. No other request can be
+    # sent then, and dbcancel() does not help.
+    cdef bint bcp_open
+    # The number of values in the last row of the bulk copy; their columns stay bound.
+    cdef int bcp_bound
     # Counts queries and procedure calls, to tell whose results are current.
     # select_db() is not counted: it fails while results are pending and keeps them.
     cdef unsigned long request_count

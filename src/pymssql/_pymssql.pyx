@@ -29,7 +29,6 @@ from collections.abc import Sequence
 from pymssql import _mssql
 from pymssql cimport _mssql
 from cpython cimport bool
-from libc.string cimport strlen
 from .sqlfront cimport BYTE
 
 cdef extern from "version.h":
@@ -114,16 +113,6 @@ DateFromTicks = lambda ticks: Date(*time.localtime(ticks)[:3])
 TimeFromTicks = lambda ticks: Time(*time.localtime(ticks)[3:6])
 TimestampFromTicks = lambda ticks: Timestamp(*time.localtime(ticks)[:6])
 Binary = bytearray
-
-
-# Bulk copy hints
-cdef char* TABLOCK = "TABLOCK"
-cdef char* CHECK_CONSTRAINTS = "CHECK_CONSTRAINTS"
-cdef char* FIRE_TRIGGERS = "FIRE_TRIGGERS"
-
-cdef int TABLOCK_LEN = strlen(TABLOCK)
-cdef int CHECK_CONSTRAINTS_LEN = strlen(CHECK_CONSTRAINTS)
-cdef int FIRE_TRIGGERS_LEN = strlen(FIRE_TRIGGERS)
 
 
 def row2dict(row):
@@ -507,6 +496,9 @@ cdef class Connection:
         ``DATETIMEOFFSET`` and ``TIME`` preserve microseconds up to the column's
         scale. Format dates and times as strings yourself for character columns.
 
+        A row with fewer values than the row before it, or than the table has columns,
+        is sent as if ``None`` were given for the missing ones.
+
         A pymssql extension to the DB-API 2.0.
 
         Warning:
@@ -516,26 +508,30 @@ cdef class Connection:
             does not report how many rows were inserted. Check the target table
             before retrying to avoid duplicates.
 
-            A conversion error after rows have been sent can leave the connection
-            unusable. Close it and open a new one. Closing the connection rolls
-            back any uncommitted work, including earlier batches in the same
-            transaction.
+            An error that interrupts the rows closes the connection, for example a
+            value that cannot be converted or an exception from *elements*. This
+            rolls back any uncommitted work, including earlier batches in the same
+            transaction. The connection stays open if nothing has been sent yet, or
+            if the server rejected the data.
 
         Args:
             table_name (str): The name of the target table.
-            elements (Iterable[tuple]): The rows to insert.
+            elements (Iterable[tuple]): The rows to insert. An iterator must not use
+                this connection, for example a cursor of it.
             column_ids (list[int]): 1-based positions in ``SELECT *`` order
                 (hidden columns excluded), one per value in a row. When ``None``,
                 the n-th value goes to the n-th visible column.
             batch_size (int): Number of rows per batch. With autocommit enabled,
-                each batch is committed separately.
+                each batch is committed separately. All rows are one batch if it is
+                ``None``, zero or negative.
             tablock (bool): Set the ``TABLOCK`` hint.
             check_constraints (bool): Set the ``CHECK_CONSTRAINTS`` hint.
             fire_triggers (bool): Set the ``FIRE_TRIGGERS`` hint.
 
         Raises:
-            InterfaceError: The connection is closed.
-            TypeError: A date, datetime or time does not match its destination type.
+            InterfaceError: The connection is closed, or *elements* is a cursor of it.
+            TypeError: A row is a dictionary, or a date, datetime or time does not
+                match its destination type.
             ValueError: A temporal value is out of range or not a whole minute
                 for ``SMALLDATETIME``, or a row has more values than *column_ids*.
             ProgrammingError: The columns of the table cannot be determined.
@@ -590,21 +586,36 @@ cdef class Connection:
         if keep_identity:
             conn.bcp_keep_identity()
 
-        if tablock:
-            conn.bcp_hint(<BYTE*> TABLOCK, TABLOCK_LEN)
-        if check_constraints:
-            conn.bcp_hint(<BYTE*> CHECK_CONSTRAINTS, CHECK_CONSTRAINTS_LEN)
-        if fire_triggers:
-            conn.bcp_hint(<BYTE*> FIRE_TRIGGERS, FIRE_TRIGGERS_LEN)
+        # FreeTDS keeps only the hint set last, so set all of them at once.
+        hints = b', '.join([hint for hint, enabled in (
+            (b'TABLOCK', tablock),
+            (b'CHECK_CONSTRAINTS', check_constraints),
+            (b'FIRE_TRIGGERS', fire_triggers),
+        ) if enabled])
+        if hints:
+            conn.bcp_hint(<BYTE *><char *>hints, len(hints))
 
-        for element in elements:
-            if batch_counter == batch_size:
-                conn.bcp_batch()
-                batch_counter = 0
+        conn.bcp_active = True
+        try:
+            for element in elements:
+                if isinstance(element, dict):
+                    # Iterating over it would send the names of the columns.
+                    raise TypeError("A row must be a sequence of values, not a dictionary")
+                if batch_counter and batch_counter == batch_size:
+                    conn.bcp_batch()
+                    batch_counter = 0
 
-            conn.bcp_sendrow(element, column_ids, column_types, column_scales)
-            batch_counter += 1
-        conn.bcp_done()
+                conn.bcp_sendrow(element, column_ids, column_types, column_scales)
+                batch_counter += 1
+            # Without rows nothing has been started.
+            if conn.bcp_open:
+                conn.bcp_done()
+        finally:
+            conn.bcp_active = False
+            if conn.bcp_open:
+                # An error has interrupted the rows. The server still waits for more,
+                # and later queries would get the results of the queries before them.
+                self.close()
 
 
 cdef object _database_error(cls, e, args=None):

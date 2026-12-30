@@ -281,6 +281,9 @@ class Connection(Generic[_Row]):
         ``DATETIMEOFFSET`` and ``TIME`` preserve microseconds up to the column's
         scale. Format dates and times as strings yourself for character columns.
 
+        A row with fewer values than the row before it, or than the table has columns,
+        is sent as if ``None`` were given for the missing ones.
+
         A pymssql extension to the DB-API 2.0.
 
         Warning:
@@ -290,26 +293,30 @@ class Connection(Generic[_Row]):
             does not report how many rows were inserted. Check the target table
             before retrying to avoid duplicates.
 
-            A conversion error after rows have been sent can leave the connection
-            unusable. Close it and open a new one. Closing the connection rolls
-            back any uncommitted work, including earlier batches in the same
-            transaction.
+            An error that interrupts the rows closes the connection, for example a
+            value that cannot be converted or an exception from *elements*. This
+            rolls back any uncommitted work, including earlier batches in the same
+            transaction. The connection stays open if nothing has been sent yet, or
+            if the server rejected the data.
 
         Args:
             table_name (str): The name of the target table.
-            elements (Iterable[tuple]): The rows to insert.
+            elements (Iterable[tuple]): The rows to insert. An iterator must not use
+                this connection, for example a cursor of it.
             column_ids (list[int]): 1-based positions in ``SELECT *`` order
                 (hidden columns excluded), one per value in a row. When ``None``,
                 the n-th value goes to the n-th visible column.
             batch_size (int): Number of rows per batch. With autocommit enabled,
-                each batch is committed separately.
+                each batch is committed separately. All rows are one batch if it is
+                ``None``, zero or negative.
             tablock (bool): Set the ``TABLOCK`` hint.
             check_constraints (bool): Set the ``CHECK_CONSTRAINTS`` hint.
             fire_triggers (bool): Set the ``FIRE_TRIGGERS`` hint.
 
         Raises:
-            InterfaceError: The connection is closed.
-            TypeError: A date, datetime or time does not match its destination type.
+            InterfaceError: The connection is closed, or *elements* is a cursor of it.
+            TypeError: A row is a dictionary, or a date, datetime or time does not
+                match its destination type.
             ValueError: A temporal value is out of range or not a whole minute
                 for ``SMALLDATETIME``, or a row has more values than *column_ids*.
             ProgrammingError: The columns of the table cannot be determined.
