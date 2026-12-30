@@ -312,6 +312,14 @@ def test_prepared_procedure_is_not_sent_by_mistake(low):
     ("SELECT DISTINCT v + %s FROM #u ORDER BY v + %s", (1, 1), pymssql.Error, 145),
     ("DECLARE @x xml = '<a>5</a>'; SELECT @x.value(%s, 'int')", ("(/a)[1]",),
      pymssql.Error, 8172),
+    ("CREATE PROCEDURE #p AS SELECT %s", (1,), pymssql.Error, 156),
+    ("CREATE VIEW v AS SELECT %s AS a", (1,), pymssql.Error, 156),
+    ("CREATE FUNCTION f() RETURNS int AS BEGIN RETURN %s END", (1,),
+     pymssql.Error, 156),
+    ("SELECT COUNT(*) OVER (ORDER BY v ROWS %s PRECEDING) FROM #u", (2,),
+     pymssql.Error, 102),
+    ("SELECT 1 OPTION (MAXDOP %s)", (1,), pymssql.Error, 102),
+    ("SELECT CAST('a' AS varchar(%s))", (5,), pymssql.Error, 102),
     ("SELECT 1 / %s", (0,), pymssql.OperationalError, 8134),
     ("INSERT INTO #u VALUES (%s), (%s)", (1, 1), pymssql.IntegrityError, 2627),
 ])
@@ -322,6 +330,24 @@ def test_server_error(cursor, query, params, error, number):
         cursor.fetchall()
     assert excinfo.value.number == number
     assert scalar(cursor, "SELECT %s", (1,)) == 1
+
+
+def test_offset_and_fetch_accept_a_parameter(cursor):
+    cursor.execute("SELECT v FROM (VALUES (1), (2), (3)) AS t(v) "
+                   "ORDER BY v OFFSET %s ROWS FETCH NEXT %s ROWS ONLY", (1, 1))
+    assert cursor.fetchall() == [(2,)]
+
+
+def test_select_into_creates_wide_columns(cursor, text_cursor):
+    """The new column has the type of the parameter, not that of the value."""
+    query = ("SELECT %s AS a, %s AS b, %s AS c, CAST(%s AS nvarchar(50)) AS d INTO #w; "
+             "SELECT TYPE_NAME(user_type_id), max_length FROM tempdb.sys.columns "
+             "WHERE object_id = OBJECT_ID('tempdb..#w') ORDER BY column_id")
+    for cur, widths in ((cursor, (8000, 8000, 8000)), (text_cursor, (6, 3, 1))):
+        cur.execute(query, ("abc", b"abc", b"\xff", "abc"))
+        assert cur.fetchall() == [
+            ("nvarchar", widths[0]), ("varchar", widths[1]), ("varbinary", widths[2]),
+            ("nvarchar", 100)]
 
 
 def test_line_of_an_error(cursor, text_cursor):

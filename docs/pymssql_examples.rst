@@ -220,6 +220,12 @@ Some queries behave differently with the option on:
   ``KILL``, a column number in ``ORDER BY`` and ``TOP`` without parentheses do not accept
   one. Write ``TOP (%d)``. The arguments of XML methods such as ``.value()`` must be
   literals, so a placeholder there gives error 8172.
+* A literal number is required in ``ROWS n PRECEDING``, in ``OPTION (MAXDOP n)`` and in
+  the length of a type, such as ``varchar(n)``. A placeholder there gives error 102.
+  Turn the option off for such a query, as shown above. ``OFFSET`` and ``FETCH NEXT``
+  accept a placeholder.
+* ``CREATE PROCEDURE``, ``CREATE FUNCTION`` and ``CREATE VIEW`` fail with error 156 if the
+  query has parameters. Turn the option off for them as well.
 * Every placeholder is a parameter of its own, so an expression that occurs twice is not
   the same expression for the server. This gives error 8120::
 
@@ -237,6 +243,12 @@ Some queries behave differently with the option on:
   storing the value in a ``DECIMAL`` or text column can round it differently: ``1.005``
   becomes ``1.00`` instead of ``1.01`` in a ``DECIMAL(10,2)`` column. Pass a ``Decimal``
   where the exact value matters.
+* ``SELECT ... INTO`` creates wide columns for ``str`` and ``bytes`` values. A non-empty
+  ``str`` of up to 4000 characters gives ``nvarchar(4000)``. Non-empty ``bytes`` of up to
+  8000 bytes give ``varchar(8000)`` if they are ASCII text, else ``varbinary(8000)``. Use
+  a ``CAST`` to set the type::
+
+    cursor.execute('SELECT CAST(%s AS nvarchar(50)) AS name INTO persons_copy', ('John',))
 * A ``Decimal`` without a fraction is a ``DECIMAL``, not an ``INT``. This matters for a
   division, for example.
 * A ``Decimal`` with more than 38 digits raises :exc:`ValueError` instead of error 1007

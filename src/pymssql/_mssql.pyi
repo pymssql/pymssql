@@ -577,13 +577,16 @@ class MSSQLConnection:
         """Send a query to the server and discard its results.
 
         Pending results or rows of a previous command are discarded silently.
-        The query may contain parameter placeholders, which are replaced with the
-        properly quoted *params*, as in :meth:`execute_query`.
+        The query may contain placeholders for *params*, as in :meth:`execute_query`.
 
         This method is useful for ``INSERT``, ``UPDATE``, ``DELETE`` and for Data
         Definition Language commands, i.e. when you need to alter your database
         schema. Afterwards :attr:`rows_affected` holds the number of rows affected
         by the last SQL command.
+
+        If :attr:`server_side_params` is true, a query with parameters is not
+        cancelled after its first result: all rows of a ``SELECT`` are read and
+        discarded, which takes time if there are many.
 
         Args:
             query_string (str): The SQL to execute.
@@ -604,9 +607,10 @@ class MSSQLConnection:
         number of rows returned by the last command (this is how SQL Server
         reports it).
 
-        Python formatting can be used in the query, and all values get properly
-        quoted. This method is intended for queries that return results, such as
-        ``SELECT``.
+        The query may contain placeholders for *params*. The values are quoted and
+        put into the SQL text or, if :attr:`server_side_params` is true, sent
+        separately from it. This method is intended for queries that return results,
+        such as ``SELECT``.
 
         Args:
             query_string (str): The SQL to execute.
@@ -636,8 +640,7 @@ class MSSQLConnection:
         """Send a query to the server and return the first row of the result.
 
         Pending results or rows of a previous command are discarded silently.
-        The query may contain parameter placeholders, which are replaced with the
-        properly quoted *params*, as in :meth:`execute_query`.
+        The query may contain placeholders for *params*, as in :meth:`execute_query`.
 
         This method is useful if you want just a single row and don't want to
         iterate over the connection. It works the same as ``next(iter(conn))``.
@@ -665,8 +668,7 @@ class MSSQLConnection:
         """Send a query to the server and return the first column of the first row.
 
         Pending results or rows of a previous command are discarded silently.
-        The query may contain parameter placeholders, which are replaced with the
-        properly quoted *params*, as in :meth:`execute_query`.
+        The query may contain placeholders for *params*, as in :meth:`execute_query`.
 
         This method is useful if you want just a single value. It works the same
         as ``next(iter(conn))[0]``. Remaining rows, if any, can still be iterated
