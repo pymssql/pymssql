@@ -138,7 +138,8 @@ class TestCons(unittest.TestCase):
             conn_properties='SET TEXTSIZE 2147483647',
             server=server,
             user=username,
-            password=password
+            password=password,
+            port=port
         )
         conn.close()
 

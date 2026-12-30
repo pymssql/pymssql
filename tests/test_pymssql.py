@@ -140,7 +140,8 @@ class TestBasicConnection(unittest.TestCase):
             conn_properties='SET TEXTSIZE 2147483647',
             server=config.server,
             user=config.user,
-            password=config.password
+            password=config.password,
+            port=config.port
         )
         conn.close()
 
