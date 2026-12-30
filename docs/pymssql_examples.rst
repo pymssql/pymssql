@@ -514,6 +514,11 @@ The fastest way to insert data to a SQL Server table is often to use the bulk co
 .. note:: ``bulk_copy`` verifies the column data type only for ``datetime.date``,
    ``datetime.datetime`` and ``datetime.time`` values. It raises ``TypeError`` if they do not match.
 
+If an error interrupts the rows, for example a value that cannot be converted, ``bulk_copy``
+closes the connection, because the server still waits for more rows. This rolls back the work
+that was not committed, so ``rollback()`` is not needed; it would raise ``InterfaceError``.
+Open a new connection to continue.
+
 For more detail on fast data loading in SQL Server, including on bulk copy, read
 `The data loading performance guide`_ from Microsoft.
 

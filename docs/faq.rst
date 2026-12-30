@@ -357,7 +357,7 @@ Neither protects these, so do not use untrusted input for them:
 * Values that a stored procedure or your query puts into SQL of its own, with ``EXEC`` or
   ``sp_executesql``.
 * The *database* argument of :func:`pymssql.connect()` and the *table_name* argument of
-  :meth:`pymssql.Cursor.bulk_copy`.
+  :meth:`pymssql.Connection.bulk_copy`.
 
 Can I use pymssql with threads?
 ===============================
