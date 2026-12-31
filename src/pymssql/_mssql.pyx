@@ -1015,29 +1015,87 @@ cdef class MSSQLRowIterator:
 ## Block of Result Rows ##
 ##########################
 # The bytes of the value of a DBNUMERIC for each precision; the sign comes before them.
-cdef int *_NUMERIC_BYTES = [0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 7, 7, 8, 8]
+cdef int *_NUMERIC_BYTES = [
+    0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 7, 7, 8, 8, 8,
+    9, 9, 10, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 15, 16, 16]
 
-cdef int _numeric_text(DBNUMERIC *number, char *buf) noexcept nogil:
+cdef int _scaled_text(unsigned long long value, int scale, bint negative,
+                      char *buf) noexcept nogil:
     """
-    Write a number with at most 18 digits as text to the end of a buffer of
-    NUMERIC_BUF_SZ bytes, as dbconvert() does. Return the length of the text.
+    Write value / 10**scale as text to the end of a buffer of NUMERIC_BUF_SZ bytes, with
+    all decimals. Return the length of the text.
     """
-    cdef unsigned long long value = 0
-    cdef int i, digits = 0, pos = NUMERIC_BUF_SZ
-    for i in range(1, _NUMERIC_BYTES[number.precision] + 1):
-        value = (value << 8) | number.array[i]
-    while value != 0 or digits <= number.scale:
-        if digits == number.scale and digits > 0:
+    cdef int digits = 0, pos = NUMERIC_BUF_SZ
+    while value != 0 or digits <= scale:
+        if digits == scale and digits > 0:
             pos -= 1
             buf[pos] = c'.'
         pos -= 1
         buf[pos] = <char>(c'0' + value % 10)
         value //= 10
         digits += 1
+    if negative:
+        pos -= 1
+        buf[pos] = c'-'
+    return NUMERIC_BUF_SZ - pos
+
+cdef int _numeric_text(DBNUMERIC *number, char *buf) noexcept nogil:
+    """
+    Write a number to the end of a buffer of NUMERIC_BUF_SZ bytes, as dbconvert() does.
+    Return the length of the text, or -1 if SQL Server has no such type.
+    """
+    cdef unsigned long long value = 0, rest
+    cdef unsigned int words[4]
+    cdef int i, k, size, digits = 0, pos = NUMERIC_BUF_SZ
+    if not (1 <= number.precision <= MAX_DECIMAL_DIGITS and number.scale <= number.precision):
+        return -1
+    size = _NUMERIC_BYTES[number.precision]
+    if size <= 8:
+        for i in range(1, size + 1):
+            value = (value << 8) | number.array[i]
+        return _scaled_text(value, number.scale, number.array[0] == 1, buf)
+
+    # 128 bits as four words, the lowest first. MSVC has no 128-bit integer.
+    for i in range(4):
+        words[i] = 0
+    for i in range(size):
+        words[i // 4] |= <unsigned int>number.array[size - i] << (8 * (i % 4))
+    while digits <= number.scale or words[0] | words[1] | words[2] | words[3]:
+        # Divide by 10**9; the remainder is the next nine digits.
+        rest = 0
+        for i in range(3, -1, -1):
+            rest = (rest << 32) | words[i]
+            words[i] = <unsigned int>(rest // 1000000000)
+            rest %= 1000000000
+        for k in range(9):
+            if digits > number.scale and rest == 0 and not (
+                    words[0] | words[1] | words[2] | words[3]):
+                break
+            if digits == number.scale and digits > 0:
+                pos -= 1
+                buf[pos] = c'.'
+            pos -= 1
+            buf[pos] = <char>(c'0' + rest % 10)
+            rest //= 10
+            digits += 1
     if number.array[0] == 1:
         pos -= 1
         buf[pos] = c'-'
     return NUMERIC_BUF_SZ - pos
+
+cdef int _money_text(BYTE *data, int dbtype, char *buf) noexcept nogil:
+    """Write a MONEY or SMALLMONEY value, which counts 1/10000, like _numeric_text()."""
+    cdef long long value
+    cdef unsigned long long size
+    if dbtype == SYBMONEY4:
+        value = (<DBMONEY4 *>data).mny4
+    else:
+        value = <long long>((<unsigned long long><unsigned int>(<DBMONEY *>data).mnyhigh << 32)
+                            | (<DBMONEY *>data).mnylow)
+    size = <unsigned long long>value
+    if value < 0:
+        size = 0 - size  # The smallest value has no positive counterpart.
+    return _scaled_text(size, 4, value < 0, buf)
 
 cdef class _RowBlock:
     """Copies of rows, made without the GIL and converted to Python objects later."""
@@ -1990,19 +2048,18 @@ cdef class MSSQLConnection:
         elif dbtype == SYBFLT8:
             return <double>(<DBFLT8 *>data)[0]
 
-        elif (dbtype in (SYBNUMERIC, SYBDECIMAL)
-                and 1 <= (<DBNUMERIC *>data).precision <= 18
-                and (<DBNUMERIC *>data).scale <= (<DBNUMERIC *>data).precision):
-            converted_length = _numeric_text(<DBNUMERIC *>data, buf)
+        elif dbtype in (SYBMONEY, SYBMONEY4, SYBNUMERIC, SYBDECIMAL):
+            if dbtype in (SYBMONEY, SYBMONEY4):
+                converted_length = _money_text(data, dbtype, buf)
+            else:
+                converted_length = _numeric_text(<DBNUMERIC *>data, buf)
+            if converted_length < 0:
+                raise MSSQLDriverException(
+                    f'Invalid decimal: precision {(<DBNUMERIC *>data).precision}, '
+                    f'scale {(<DBNUMERIC *>data).scale}')
+            # Decimal() is exact: it does not use the precision of the context.
             return _Decimal(PyUnicode_DecodeASCII(
                 buf + NUMERIC_BUF_SZ - converted_length, converted_length, NULL))
-
-        elif dbtype in (SYBMONEY, SYBMONEY4, SYBNUMERIC, SYBDECIMAL):
-            converted_length = dbconvert(self.dbproc, dbtype, data, -1, SYBCHAR,
-                <BYTE *>buf, NUMERIC_BUF_SZ)
-
-            # Decimal() is exact: it does not use the precision of the context.
-            return _Decimal(PyUnicode_FromString(_remove_locale(buf, converted_length)))
 
         elif dbtype in (SYBDATETIME4, SYBDATETIME, SYBMSDATETIME2):
             dbanydatecrack(self.dbproc, &di, dbtype, data)
@@ -3865,30 +3922,6 @@ cdef int get_api_coltype(int coltype):
         return STRING
     else:
         return BINARY
-
-cdef char *_remove_locale(char *s, size_t buflen):
-    cdef char c
-    cdef char *stripped = s
-    cdef int i, x = 0, last_sep = -1
-
-    for i, c in enumerate(s[0:buflen]):
-        if c in (b',', b'.'):
-            last_sep = i
-
-    for i, c in enumerate(s[0:buflen]):
-        if (c >= b'0' and c <= b'9') or c in (b'+', b'-'):
-            stripped[x] = c
-            x += 1
-        elif i == last_sep:
-            stripped[x] = c
-            x += 1
-    stripped[x] = 0
-    return stripped
-
-def remove_locale(bytes value):
-    cdef char *s = <char*>value
-    cdef size_t l = strlen(s)
-    return _remove_locale(s, l)
 
 def _add_port(server, port):
     """Return *server* as ``host:port``, the form FreeTDS expects.

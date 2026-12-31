@@ -966,8 +966,6 @@ class MSSQLStoredProcedure:
         ...
 
 
-def remove_locale(value: bytes) -> bytes: ...
-
 _re_pos_param: re.Pattern[bytes]
 _re_name_param: re.Pattern[bytes]
 

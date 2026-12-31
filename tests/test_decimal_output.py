@@ -166,9 +166,9 @@ def test_other_results_are_stored_if_one_is_not_a_number(connection):
     assert connection.execute_scalar("SELECT 1") == 1
 
 
-@pytest.mark.parametrize("precision", [1, 2, 9, 10, 17, 18, 19, 38])
+@pytest.mark.parametrize("precision", [1, 2, 9, 10, 17, 18, 19, 20, 28, 29, 38])
 def test_fetched_decimal_is_exact(cursor, precision):
-    """Decimals of up to 18 digits are read without FreeTDS, longer ones with it."""
+    """Decimals of up to 19 digits fit in 64 bits, longer ones take up to 128 bits."""
     for scale in {0, 1, precision // 2, precision - 1, precision}:
         digits = "9" * (precision - scale) or "0"
         largest = f"{digits}.{'9' * scale}" if scale else digits
@@ -179,6 +179,19 @@ def test_fetched_decimal_is_exact(cursor, precision):
         cursor.execute(f"SELECT {columns}")
 
         assert [str(value) for value in cursor.fetchone()] == [str(Decimal(v)) for v in values]
+
+
+@pytest.mark.parametrize("scale", [0, 10])
+@pytest.mark.parametrize("value", [
+    10**18, 10**19, 10**27, 10**27 + 1, 10**36, 10**37, 2**64 - 1, 2**64, 2**96 - 1, 2**96])
+def test_fetched_decimal_with_zeros_inside(cursor, value, scale):
+    """No digits are lost if a part of the number is zero."""
+    text = str(value)
+    if scale:
+        text = f"{text[:-scale]}.{text[-scale:]}"
+    cursor.execute(f"SELECT CAST('{text}' AS decimal(38,{scale})), "
+                   f"CAST('-{text}' AS decimal(38,{scale}))")
+    assert [str(number) for number in cursor.fetchone()] == [text, "-" + text]
 
 
 def test_fetched_decimals_of_many_rows(cursor):

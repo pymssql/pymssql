@@ -30,10 +30,10 @@ cdef extern from "sqlfront.h":
     ctypedef int           DBINT
     ctypedef tds_sysdep_real32_type DBREAL
     ctypedef tds_sysdep_real64_type DBFLT8
-    cdef struct            DBMONEY:
+    ctypedef struct        DBMONEY:
         DBINT mnyhigh
         unsigned int mnylow
-    cdef struct            DBMONEY4:
+    ctypedef struct        DBMONEY4:
         DBINT mny4
     ctypedef unsigned char DBTINYINT
     ctypedef short int     DBSMALLINT
