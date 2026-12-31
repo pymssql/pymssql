@@ -459,6 +459,25 @@ Do not run another query, commit or roll back on the connection before that.
 
     For an empty binary value, pass ``bytearray()`` to ``execute()`` instead of ``b''``.
 
+.. note::
+
+    ``callproc()`` does not know the types of the parameters, so it sends ``None`` as
+    text. ``BINARY``, ``VARBINARY``, ``TIMESTAMP`` and ``IMAGE`` parameters do not accept
+    that and fail with error 257 or 206. Call the procedure with ``execute()`` then::
+
+        cursor.execute('EXEC StorePicture %s, %s', (5, None))
+
+.. note::
+
+    ``callproc()`` sends a ``uuid.UUID`` as ``UNIQUEIDENTIFIER``. SQL Server converts it
+    to upper case for a text parameter, while ``execute()`` sends lower case text.
+
+    A ``datetime.time`` is sent as ``TIME`` and must not have a time zone. Before TDS 7.3
+    it is sent as text, and ``pymssql.output(datetime.time)`` returns text.
+
+    ``TEXT``, ``NTEXT`` and ``XML`` parameters fail with error 206 for a ``uuid.UUID``
+    and, from TDS 7.3 on, for a ``datetime.time``. Pass a string to them.
+
 Using pymssql with cooperative multi-tasking systems
 ====================================================
 

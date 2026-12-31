@@ -24,6 +24,8 @@
   - With TDS 7.2 and older, looking up the column types no longer waits for other sessions
     that have created a table and not committed yet. Before, two such copies could fail
     with a deadlock (error 1205).
+  - An `int` that does not fit in 64 bits raises `MSSQLDriverException` instead of
+    `OverflowError`.
 
 - `MSSQLStoredProcedure`:
 
@@ -36,6 +38,25 @@
     `null` was ignored.
   - Names of parameters can have characters other than ASCII. A NUL character in the name
     of a procedure or parameter raises `MSSQLDriverException` instead of ending the name.
+  - `bind()` sends a `datetime.time` as `TIME` instead of text, and raises `TypeError` if
+    it has a time zone. Before, the time zone was dropped, and an output parameter with an
+    input value returned text. `TEXT`, `NTEXT` and `XML` parameters do not accept `TIME`;
+    pass a string to them.
+  - An `int` that does not fit in 64 bits raises `MSSQLDriverException` instead of
+    `OverflowError` for `SQLINT8`.
+  - A value for `SQLUUID` that is not a `uuid.UUID` raises `TypeError` instead of
+    `AttributeError`.
+
+- `Cursor.callproc()`:
+
+  - `datetime.time`, `uuid.UUID` and subclasses of the supported types, such as
+    `enum.IntEnum`, are accepted, also by `output()`.
+  - An `int` that does not fit in 64 bits is sent as `decimal`, up to 38 digits. Before,
+    it raised `OverflowError`.
+  - If the server refuses `None` for a binary parameter, the error explains what to do.
+
+- `MONEY`, `SMALLMONEY` and long `DECIMAL` values are read faster. The results are the
+  same. The undocumented function `_mssql.remove_locale()` is removed.
 
 ## Version 2.6.1 - 2026-12-30 - Mikhail Terekhov
 
