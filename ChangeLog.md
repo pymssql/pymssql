@@ -54,6 +54,8 @@
   - An `int` that does not fit in 64 bits is sent as `decimal`, up to 38 digits. Before,
     it raised `OverflowError`.
   - If the server refuses `None` for a binary parameter, the error explains what to do.
+  - `output()` with a value that is not a type, such as `output('int')`, raises
+    `InterfaceError` instead of `UnboundLocalError`.
 
 - `MONEY`, `SMALLMONEY` and long `DECIMAL` values are read faster. The results are the
   same. The undocumented function `_mssql.remove_locale()` is removed.

@@ -139,8 +139,7 @@ from cpython.long cimport PY_LONG_LONG
 from cpython.ref cimport Py_INCREF
 from cpython.tuple cimport PyTuple_New, PyTuple_SET_ITEM, PyTuple_SetItem
 from cpython.unicode cimport (
-    PyUnicode_AsUTF8String, PyUnicode_DecodeASCII, PyUnicode_DecodeUTF8,
-    PyUnicode_FromString)
+    PyUnicode_AsUTF8String, PyUnicode_DecodeASCII, PyUnicode_DecodeUTF8)
 
 cdef extern from "version.h":
     const char *PYMSSQL_VERSION
@@ -516,6 +515,14 @@ cpdef int py2db_type(py_type, value) except -1:
     if py_type is float:
         return SYBFLT8
 
+    # Applications can pass anything to output(). The value may be private, so the error
+    # does not show it.
+    if not isinstance(py_type, type):
+        log("_mssql.py2db_type() did not get a type")
+        raise MSSQLDriverException(
+            'The first argument of output() must be a Python type, e.g. int, '
+            f'not a value of type {type(py_type).__name__}')
+
     try:
         type_name = 'int' if py_type is int else py_type.__name__
 
@@ -527,7 +534,7 @@ cpdef int py2db_type(py_type, value) except -1:
 
         return DBTYPES[type_name]
 
-    except (AttributeError, KeyError):
+    except KeyError:
         raise MSSQLDriverException('Unable to determine database type from python %s type' % type_name)
 
 # The types that callproc() accepts, with their subclasses. bool comes before int, and

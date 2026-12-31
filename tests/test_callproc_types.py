@@ -194,6 +194,15 @@ def test_unsupported_type(conn):
         received(conn, "int", 1j)
 
 
+@pytest.mark.parametrize("param_type", ["int", 5, None])
+def test_output_without_a_type(default_conn, param_type):
+    """The error does not show the value, which may be private."""
+    message = f"must be a Python type, e.g. int, not a value of type {type(param_type).__name__}$"
+    with pytest.raises(pymssql.InterfaceError, match=message):
+        default_conn.cursor().callproc("#p", (output(param_type),))
+    assert received(default_conn, "int", 1) == "1"
+
+
 @pytest.mark.parametrize("value", [Number.FIVE, UUID, Text("abc")], ids=repr)
 def test_bulk_copy_stays_strict(default_conn, value):
     """bulk_copy() does not convert values, so it still refuses these types."""
