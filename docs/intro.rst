@@ -81,8 +81,8 @@ FreeTDS. See the `relevant FreeTDS documentation`_ for additional details.
 Supported related software
 ==========================
 
-:Python: Python 3.x: 3.6 or newer.
-:FreeTDS: 1.5.19 or newer.
+:Python: Python 3.x: 3.9 or newer.
+:FreeTDS: 1.6.5 or newer.
 :Cython: 3.1.0 or newer.
 :Microsoft SQL Server: 2005 or newer.
 
