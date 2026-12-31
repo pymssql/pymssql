@@ -85,6 +85,13 @@ SQLDATETIMEOFFSET: int
 
 def py2db_type(py_type: type, value: SqlValue) -> int: ...
 
+def rpc_argument(conn: MSSQLConnection, param_type: type, value: SqlValue, output: bool) -> tuple[int, SqlValue]:
+    """Return the ``SQL*`` type and the value to bind for a parameter of ``callproc()``.
+
+    :meta private:
+    """
+    ...
+
 class MSSQLException(Exception):
     """Base class of the exceptions of the ``_mssql`` module.
 
@@ -890,7 +897,8 @@ class MSSQLStoredProcedure:
                 ``SQLDATETIMEOFFSET``. From TDS 7.3 on, a :class:`datetime.datetime`
                 is sent as DATETIME2, or as DATETIMEOFFSET if it has a time zone,
                 whichever of the date and time types is given; older versions send
-                it as text. Input values too long for the type are sent
+                it as text. A :class:`datetime.time` is sent as TIME, or as text before
+                TDS 7.3. Input values too long for the type are sent
                 as NTEXT, TEXT or IMAGE, which SQL Server converts to the type of
                 the parameter, except ``sql_variant``.
             param_name (str): The name of the parameter, in ``"@name"`` form.
@@ -918,7 +926,8 @@ class MSSQLStoredProcedure:
                 positional one follows one that was left out, the connection is
                 closed, the procedure has already been executed, or the value cannot
                 be converted or is out of range for *dbtype*.
-            TypeError: The value has the wrong Python type for *dbtype*.
+            TypeError: The value has the wrong Python type for *dbtype*, or it is a
+                :class:`datetime.time` with a time zone.
             ValueError: SQL Server does not support the UTC offset of a datetime.
             MSSQLDatabaseException: DB-Library rejected the parameter.
         """

@@ -480,6 +480,10 @@ class Cursor(Generic[_Row]):
         Args:
             procname (str): The name of the procedure to call.
             parameters (Sequence): The parameters of the procedure, in order.
+                Subclasses of the supported types, e.g. :class:`enum.IntEnum`, are
+                sent as their base type. An :class:`int` that does not fit in 64 bits
+                is sent as ``decimal``. ``None`` is sent as text, which binary
+                parameters do not accept; call the procedure with :meth:`execute` then.
 
         Returns:
             tuple: The input *parameters*, with the values of output parameters
@@ -493,6 +497,7 @@ class Cursor(Generic[_Row]):
                 it is ``None`` in :attr:`proc_params`, which has the other values,
                 and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
+            TypeError: A :class:`datetime.time` has a time zone.
             ValueError: SQL Server does not support the UTC offset of a datetime.
         """
         ...

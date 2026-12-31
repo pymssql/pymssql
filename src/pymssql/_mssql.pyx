@@ -216,6 +216,10 @@ cdef bytes HOSTNAME = socket.gethostname().encode('utf-8')
 # Store the 32bit int limit values
 cdef int MAX_INT = 2147483647
 cdef int MIN_INT = -2147483648
+# Python objects: C would compute 10 ** 38 as an int.
+cdef object _DECIMAL_LIMIT = 10 ** 38
+cdef object MAX_BIGINT = 2 ** 63 - 1
+cdef object MIN_BIGINT = -2 ** 63
 
 import_datetime()
 
@@ -525,6 +529,53 @@ cpdef int py2db_type(py_type, value) except -1:
 
     except (AttributeError, KeyError):
         raise MSSQLDriverException('Unable to determine database type from python %s type' % type_name)
+
+# The types that callproc() accepts, with their subclasses. bool comes before int, and
+# datetime before date.
+cdef tuple _RPC_TYPES = (
+    bool, int, float, decimal.Decimal, uuid.UUID, str, bytes, bytearray,
+    datetime.datetime, datetime.date, datetime.time)
+
+cpdef tuple rpc_argument(MSSQLConnection conn, object param_type, object value, bint output):
+    """Return the ``SQL*`` type and the value to bind for a parameter of ``callproc()``.
+
+    :meta private:
+    """
+    cdef int db_type
+    if param_type not in _RPC_TYPES:
+        for base in _RPC_TYPES:
+            if isinstance(param_type, type) and issubclass(param_type, base):
+                param_type = base
+                break
+    # Subclasses can override methods, e.g. encode().
+    if isinstance(value, int) and type(value) is not bool:
+        value = int.__index__(value)
+    else:
+        value = _base_value(value) if type(value) is not bytearray else value
+
+    if param_type is uuid.UUID:
+        if value is not None and output and not conn.send_uuid_output:
+            raise MSSQLDriverException(
+                'This version of FreeTDS cannot send the value of a UUID output parameter')
+        return SYBUNIQUE, value
+    if param_type is datetime.time:
+        # TIME only exists from TDS 7.3; before it, a time is sent and received as text.
+        return (SYBVARCHAR if value is None and conn.before_tds_7_3 else SYBMSTIME), value
+    if param_type is int and type(value) is int and not MIN_BIGINT <= value <= MAX_BIGINT:
+        if output:
+            raise MSSQLDriverException(
+                'The int value of an output parameter must fit in 64 bits; '
+                'use output(Decimal, Decimal(value))')
+        if not -_DECIMAL_LIMIT < value < _DECIMAL_LIMIT:
+            raise MSSQLDriverException(f'An int can have at most {MAX_DECIMAL_DIGITS} digits')
+        return SYBDECIMAL, _Decimal(value)
+
+    db_type = py2db_type(param_type, value)
+    # A date with no value is declared as DATE, which only exists from TDS 7.3. Before it, a
+    # date with a value is sent as text.
+    if db_type == SYBMSDATE and value is None and conn.before_tds_7_3:
+        db_type = SYBDATETIME
+    return db_type, value
 
 
 #######################
@@ -2160,6 +2211,8 @@ cdef class MSSQLConnection:
             return 0
 
         if dbtype[0] == SYBINT8:
+            if not MIN_BIGINT <= value <= MAX_BIGINT:
+                raise MSSQLDriverException('value does not fit in 64 bits')
             longValue = <PY_LONG_LONG *>PyMem_Malloc(sizeof(PY_LONG_LONG))
             longValue[0] = <PY_LONG_LONG>value
             dbValue[0] = <BYTE *>longValue
@@ -2194,7 +2247,14 @@ cdef class MSSQLConnection:
         if dbtype[0] == SYBMSTIME:
             if not isinstance(value, datetime.time):
                 raise TypeError(f'value can only be a datetime.time, got {type(value)}')
-            value = value.strftime('%H:%M:%S.%f')
+            if value.tzinfo is not None:
+                raise TypeError('TIME has no time zone: value must be a naive datetime.time')
+            if not self.before_tds_7_3:
+                dbtype[0] = _bcp_temporal(value, 'time', 0, dbValue)
+                length[0] = sizeof(DBDATETIMEALL)
+                return 0
+            # DATETIME does not accept microseconds, so send them only if needed.
+            value = value.isoformat('microseconds' if value.microsecond % 1000 else 'milliseconds')
             value = value.encode(self.charset)
             dbtype[0] = SYBCHAR
             
@@ -2283,6 +2343,8 @@ cdef class MSSQLConnection:
             return 0
 
         if dbtype[0] == SYBUNIQUE:
+            if not isinstance(value, uuid.UUID):
+                raise TypeError(f'value can only be a uuid.UUID, got {type(value)}')
             binValue = <BYTE *>PyMem_Malloc(16)
             memcpy(binValue, <char *>value.bytes_le, 16)
             length[0] = 16
@@ -3443,7 +3505,8 @@ cdef class MSSQLStoredProcedure:
                 ``SQLDATETIMEOFFSET``. From TDS 7.3 on, a :class:`datetime.datetime`
                 is sent as DATETIME2, or as DATETIMEOFFSET if it has a time zone,
                 whichever of the date and time types is given; older versions send
-                it as text. Input values too long for the type are sent
+                it as text. A :class:`datetime.time` is sent as TIME, or as text before
+                TDS 7.3. Input values too long for the type are sent
                 as NTEXT, TEXT or IMAGE, which SQL Server converts to the type of
                 the parameter, except ``sql_variant``.
             param_name (str): The name of the parameter, in ``"@name"`` form.
@@ -3471,7 +3534,8 @@ cdef class MSSQLStoredProcedure:
                 positional one follows one that was left out, the connection is
                 closed, the procedure has already been executed, or the value cannot
                 be converted or is out of range for *dbtype*.
-            TypeError: The value has the wrong Python type for *dbtype*.
+            TypeError: The value has the wrong Python type for *dbtype*, or it is a
+                :class:`datetime.time` with a time zone.
             ValueError: SQL Server does not support the UTC offset of a datetime.
             MSSQLDatabaseException: DB-Library rejected the parameter.
         """

@@ -632,6 +632,11 @@ cdef object _database_error(cls, e, args=None):
     return error
 
 
+cdef str _NONE_HINT = (
+    '\nIf the error is about a parameter that is None: callproc() sends None as text, '
+    "which binary parameters do not accept. Use execute('EXEC procedure %s', (None,)) "
+    'instead.')
+
 cdef object _transaction_error(what, e):
     """Return an OperationalError with the details of e, if it has them."""
     message = f'{what}: {e.args[0]}'
@@ -829,6 +834,10 @@ cdef class Cursor:
         Args:
             procname (str): The name of the procedure to call.
             parameters (Sequence): The parameters of the procedure, in order.
+                Subclasses of the supported types, e.g. :class:`enum.IntEnum`, are
+                sent as their base type. An :class:`int` that does not fit in 64 bits
+                is sent as ``decimal``. ``None`` is sent as text, which binary
+                parameters do not accept; call the procedure with :meth:`execute` then.
 
         Returns:
             tuple: The input *parameters*, with the values of output parameters
@@ -842,9 +851,11 @@ cdef class Cursor:
                 it is ``None`` in :attr:`proc_params`, which has the other values,
                 and :attr:`returnvalue` is set.
             DatabaseError: The server reported an error.
+            TypeError: A :class:`datetime.time` has a time zone.
             ValueError: SQL Server does not support the UTC offset of a datetime.
         """
         cdef _mssql.MSSQLConnection conn
+        cdef bint sent_none = False
 
         self.description = None
         self._rownumber = 0
@@ -853,7 +864,7 @@ cdef class Cursor:
         try:
             conn = self._source._conn
             proc = conn.init_procedure(procname)
-            for parameter in parameters:
+            for index, parameter in enumerate(parameters):
                 if type(parameter) is output:
                     param_type = parameter.type
                     param_value = parameter.value
@@ -863,13 +874,13 @@ cdef class Cursor:
                     param_value = parameter
                     param_output = False
 
-                db_type = _mssql.py2db_type(param_type, param_value)
-                # A date with no value is declared as DATE, which only exists
-                # from TDS 7.3. Before it, a date with a value is sent as text.
-                if db_type == _mssql.SQLDATE and param_value is None and conn.before_tds_7_3:
-                    db_type = _mssql.SQLDATETIME
-
-                proc.bind(param_value, db_type, output=param_output)
+                db_type, bind_value = _mssql.rpc_argument(
+                    conn, param_type, param_value, param_output)
+                proc.bind(bind_value, db_type, output=param_output)
+                if not param_output:
+                    # proc_params has the values as they were passed.
+                    proc.parameters[index] = param_value
+                    sent_none = sent_none or param_value is None
 
             try:
                 self._returnvalue = proc.execute()
@@ -883,6 +894,9 @@ cdef class Cursor:
             self.description = self._source._conn.get_header()
             self._rownumber = self._source._conn.rows_affected
         except _mssql.MSSQLDatabaseException, e:
+            # The server reports a parameter that it cannot convert with line 0.
+            if sent_none and e.number in (206, 257) and e.line == 0:
+                raise _database_error(DatabaseError, e, (e.number, e.text + _NONE_HINT))
             raise _database_error(DatabaseError, e)
         except _mssql.MSSQLDriverException, e:
             raise InterfaceError, e.args[0]
